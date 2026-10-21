@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-## Current phase: implementation
+## Current phase: built; follow-ups only
 
-The plan was approved on Oct 21, 2026. Build in the order of "Build stages" in `qa_workflow_plan.md`, one stage at a time; each stage must work before the next starts. When implementation reveals that the plan is wrong or incomplete, update the plan in the same change rather than letting code and plan drift apart.
+All nine build stages in `qa_workflow_plan.md` are done (Oct 21, 2026), with a fresh-clone dry run passing. Remaining work is in the plan's "Open questions" (Coolhand feedback matching and repository access, among others). When a change reveals that the plan is wrong or incomplete, update the plan in the same change rather than letting code and plan drift apart. Before committing, run `make test`; for anything touching runs, claims or the poller, also `make drills` (free, stub model).
 
 ## What this project is
 

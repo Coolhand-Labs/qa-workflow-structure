@@ -54,8 +54,8 @@ Other commands:
 
 1. **Start.** `make demo` (already running? skip), then `make open` and log in as `reviewer` / `reviewer-demo`. In a terminal, run `make agent-logs`.
 2. **The trigger.** On the board, drag `QA-1` from **Backlog** to **Ready for Test Planning**. Within a few seconds it moves to **Generating** on its own: the webhook reached a listener, which claimed the story and moved it. In the logs, one listener copy claims it; the other receives the follow-up webhook for the move to Generating and skips it as "already claimed".
-3. **The plan.** About a minute later `QA-1` lands in **In Review** (reload the board). Open it: `test-plan-QA-1-v1.md` is attached, with a comment announcing it. The plan follows [`generator/templates/test-plan.md`](generator/templates/test-plan.md): scope, preconditions, fake test users, scenarios covering each acceptance criterion, teardown.
-4. **A failed review.** Use **Fail Review** and type what's missing, for example "Add a scenario where the provider's license expired the day before the visit." It moves to **Revising**, and about a minute later back to **In Review** with `test-plan-QA-1-v2.md` and a comment answering your feedback.
+3. **The plan.** A minute or two later `QA-1` lands in **In Review** (reload the board). Open it: `test-plan-QA-1-v1.md` is attached, with a comment announcing it. The plan follows [`generator/templates/test-plan.md`](generator/templates/test-plan.md): scope, preconditions, fake test users, scenarios covering each acceptance criterion, teardown.
+4. **A failed review.** Use **Fail Review** and type what's missing, for example "Add a scenario where the provider's license expired the day before the visit." It moves to **Revising**, and a minute or two later back to **In Review** with `test-plan-QA-1-v2.md` and a comment answering your feedback.
 5. **Pass.** Use **Pass Review**. The story moves to **Ready for Development**.
 6. **Reliability.** Run `make drill-kill-run`. It starts a story, kills the listener copy that's writing its plan mid-run, and shows the poller recovering it on the other copy. The TechOps alert lands in the mail catcher (<http://localhost:8025>). `make drill-webhooks-off` shows the poller picking up a story with Jira's webhook switched off. Drills use a free placeholder model.
 7. **Proof.** `make metrics` shows the success criteria: every story got a run, how fast, and that nothing was ever done twice.
@@ -72,7 +72,7 @@ The board has one column per status: **Backlog**, **Ready for Test Planning**, *
 - Drag the card from **Backlog** to **Ready for Test Planning**.
 - Open the story and use **Backlog ▸ Start Test Planning**.
 
-Within a few seconds the listener moves it to **Generating**. About a minute later the agent attaches `test-plan-QA-n-v1.md`, comments, and moves it to **In Review**. `QA-1` is waiting in Backlog for this. Run `make agent-logs` in a terminal to watch it happen.
+Within a few seconds the listener moves it to **Generating**. A minute or two later the agent attaches `test-plan-QA-n-v1.md`, comments, and moves it to **In Review**. `QA-1` is waiting in Backlog for this. Run `make agent-logs` in a terminal to watch it happen.
 
 **Add a story.** Either load one of the seed stories, for example `make story FILE=stories/05-license-lapse.md`, or use **Create** in Jira (project *QA Test Planning*, type *Story*). Put the acceptance criteria in the description under a line that says `Acceptance criteria:`, one `*` bullet each. A story without them still gets a plan, plus a comment flagging the gap. Use made-up data only.
 
