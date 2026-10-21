@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 1 of 9 (Jira bootstrap).** `make demo` starts and configures Jira and creates the sample story. The listener and agent come in later stages, so moving a story into test planning doesn't generate a plan yet.
+> **Status: Build stage 2 of 9 (Compose skeleton).** `make demo` starts every container, configures Jira and creates the sample story. Two listener copies receive Jira's signed webhooks and log them; claiming tickets and running the agent come in stage 4, so moving a story into test planning doesn't generate a plan yet.
 
 ## Run it
 
@@ -18,6 +18,8 @@ make demo
 The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the Jira URL and the sample story:
 
 - Jira: <http://localhost:8080>
+- Listener health: <http://localhost:8090/health> (which listener copy answered, database and schema status)
+- Mail catcher: <http://localhost:8025> (the ops and TechOps emails land here instead of being sent)
 - Logins: `admin`, `reviewer` and `qa-agent`, with the passwords in `.env` (local demo defaults)
 - Sample story: `QA-1`, in **Backlog**. Use **Start Test Planning** on it to start test planning.
 
@@ -30,7 +32,9 @@ Other commands:
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
 | `make down` | Stop everything and keep the data |
 | `make reset` | Stop everything and delete all data, back to a fresh first start |
-| `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. |
+| `make test` | Unit tests, run inside the listener image |
+| `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
+| `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
 
 ## Where things live
 
@@ -45,7 +49,26 @@ Other commands:
 | The sample story | [`jira/seed/sample-story.md`](jira/seed/sample-story.md) |
 | The script that applies all of the above to a fresh Jira | [`jira/bootstrap/bootstrap.py`](jira/bootstrap/bootstrap.py) |
 
-The webhooks are handled in `app/listener/` and the generating agent lives in `app/agent/`, starting in stages 2 and 4.
+### The code
+
+| What | Where |
+| --- | --- |
+| Webhook endpoint: verifies the signature, then (from stage 4) claims the ticket and starts a run | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py) |
+| Coordination database schema: claims, runs, failed attempts, plan versions | [`app/db/migrations/`](app/db/migrations/) |
+| Load balancer in front of the two listener copies | [`deploy/load-balancer/nginx.conf`](deploy/load-balancer/nginx.conf) |
+| The generating agent | `app/agent/` (stage 4) |
+
+### The containers
+
+| Container | Purpose |
+| --- | --- |
+| `jira`, `jira-db` | Jira Software Data Center and its own Postgres |
+| `listener-app` (×2) | Two copies of the listener. Every coordination decision goes through `coord-db`, so they never double-run work. |
+| `listener` | nginx load balancer; Jira's webhook points at `http://listener:8000` |
+| `coord-db` | Postgres for claims, runs, failed attempts and plan versions, separate from Jira's database |
+| `mail` | Mailpit, catching the ops and TechOps emails |
+
+`make demo` starts the listener before Jira, because Jira doesn't retry a webhook it can't deliver.
 
 ### The workflow
 

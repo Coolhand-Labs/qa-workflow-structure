@@ -1,12 +1,17 @@
-.PHONY: demo down reset restart-jira bootstrap logs smoke-jira
+.PHONY: demo down reset restart-jira bootstrap logs smoke-jira smoke-stack test
 
 COMPOSE := docker compose
 
 ## demo: start everything and configure Jira (safe to run again)
 demo: .env
 	@grep -q '^ANTHROPIC_API_KEY=.\+' .env || { echo "Set ANTHROPIC_API_KEY in .env first."; exit 1; }
+	@mkdir -p .state
+	# The listener starts first: Jira doesn't retry webhooks it can't deliver.
+	$(COMPOSE) up -d --build --wait coord-db listener-app listener mail
 	$(COMPOSE) up -d jira-db jira
 	$(COMPOSE) run --rm bootstrap
+	@echo ""
+	@echo "Listener health: http://localhost:$${LISTENER_PORT:-8090}/health   Mail: http://localhost:$${MAIL_UI_PORT:-8025}"
 
 ## bootstrap: re-run Jira configuration only
 bootstrap:
@@ -28,6 +33,16 @@ reset:
 
 logs:
 	$(COMPOSE) logs -f jira
+
+## test: unit tests, in the listener image (no Jira needed)
+test:
+	$(COMPOSE) build listener-app
+	$(COMPOSE) run --rm --no-deps -T -v ./tests:/srv/tests --entrypoint sh listener-app \
+		-c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q tests/unit"
+
+## smoke-stack: check the running stack: listener copies, schema, signed webhooks through the load balancer
+smoke-stack:
+	python3 tests/smoke/stack_smoke.py
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:

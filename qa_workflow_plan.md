@@ -304,9 +304,9 @@ Other commands:
 | --- | --- |
 | Jira | Jira Software Data Center, from Atlassian's official `atlassian/jira-software` image |
 | Jira database | Postgres, used only by Jira |
-| Coordination database | Postgres for `claims`, `failed_attempts` and `plan_versions`, kept separate from Jira's database |
+| Coordination database | Postgres for `claims`, `runs`, `failed_attempts` and `plan_versions`, kept separate from Jira's database |
 | Listener (×2) | Two copies of the listener and poller, to demonstrate redundancy |
-| Load balancer | Sends Jira's webhooks to either listener copy |
+| Load balancer | nginx (1.27.3 or later, for upstream `resolve`), round-robining Jira's webhooks across the listener copies. Host port 8090 by default, since 8000 is often taken |
 | Mail catcher | Captures the ops and TechOps emails so they can be viewed in a browser instead of being sent |
 
 Jira and the listeners share a Docker network, so webhooks go straight from Jira to the load balancer. No public URL or tunnel is needed.
@@ -406,6 +406,9 @@ app/                       Python services
   coolhand/                SDK wiring, feedback and outcome reporting
   db/                      coordination database schema and migrations
 
+deploy/
+  load-balancer/           nginx config for the listener copies
+
 stories/                   example stories for `make story`
 drills/                    scripted failure drills
 tests/
@@ -426,7 +429,7 @@ tests/
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
 
 1. **Jira bootstrap.** Done. `jira/bootstrap/bootstrap.py` configures a fresh Jira in one pass and changes nothing when run again, with the workflow XML, statuses, fields, webhook and sample story as readable files in `jira/`. Its smoke test walks a story through every transition as the right users and checks the comment, the role condition and that every webhook arrives signed.
-2. **Compose skeleton.** All containers, `make demo`, the sample story in Backlog, and the coordination database schema.
+2. **Compose skeleton.** Done. All containers, with the listener started before Jira; two listener copies behind nginx that verify signed webhooks and serve `/health`; the coordination schema applied on startup under an advisory lock. The schema adds a `runs` table, one row per agent run kept forever, because `claims` holds only the latest run per ticket and the success metrics need the history. `make smoke-stack` checks it end to end.
 3. **Demo content and seed stories.** Write the templates, compliance rules, criteria, example plans and memory seed notes (see Demo content). Write 10 to 15 fictional stories in `stories/`, with no PHI or PII: some with acceptance criteria and some without, some touching compliance areas (consent, provider licensing by state, data handling) and some not. That variety exercises scoping and the missing-acceptance-criteria flag. Only the one sample story is loaded by default; the rest are added with `make story`.
 4. **Happy path.** Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. One listener copy first.
 5. **Revision loop.** Fail Review with comments, revise runs, version 2 and later, and the announcement comment that maps comments to changes.
