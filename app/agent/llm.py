@@ -59,6 +59,7 @@ class ClaudeLLM:
                 messages=[{"role": "user", "content": request.task}],
             ) as stream:
                 message = stream.get_final_message()
+                request_id = stream.request_id
         except self.anthropic.RateLimitError as err:
             raise LLMError(f"rate limited: {err}") from err
         except self.anthropic.APIStatusError as err:
@@ -70,7 +71,7 @@ class ClaudeLLM:
         log.info("llm call", extra={"fields": {
             "purpose": request.purpose, "model": message.model, "stop_reason": message.stop_reason,
             "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-            "cache_read_tokens": usage.cache_read_input_tokens, "request_id": message._request_id,
+            "cache_read_tokens": usage.cache_read_input_tokens, "request_id": request_id,
         }})
         if message.stop_reason == "refusal":
             raise LLMError("the model declined this request, including on the fallback model")
