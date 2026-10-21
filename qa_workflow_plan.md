@@ -108,7 +108,6 @@ From these it spots recurring patterns, not one-offs, in what reviewers flag and
 
 - Confirm the SDK supports attaching feedback and outcomes after the fact. A review can happen hours after the LLM call, so we need a trace or run ID to correlate them. The `plan_versions` table gives us the run ID; the question is what the SDK accepts.
 - Plan tier. Free allows 5 suggestions/week and charges $2 per PR, which is likely enough for a demo.
-- Define "the generator's memory" concretely: which files go in `generator/memory/`, and what the agent does with them.
 
 ## Test plan template
 
@@ -146,6 +145,30 @@ The agent works from a deliberately narrow set of inputs, so plans stay specific
 - **In revise mode only:** the current plan version and the review comments, current round and history (see Feedback source).
 
 Alongside these inputs, the agent loads the generator's source material from `generator/`: templates, memory, examples and critic criteria. This is where Coolhand's merged suggestions take effect. When a ticket has no acceptance criteria, the agent still generates from the story and compliance rules, but posts a comment flagging the thin input. The plan is never blocked; the gap is just made visible, which also nudges people toward better-specified tickets over time. This flag comment is the agent talking to humans, and is separate from the review comments that feed the revision loop.
+
+#### Generator memory
+
+Generator memory is what an experienced tester knows that isn't in the ticket, the templates or the compliance rules. It lives in `generator/memory/` as two Markdown files:
+
+- **`system-knowledge.md`: how the product works.** The demo needs a product to write plans against, so this describes a fictional telemedicine platform: its subsystems (scheduling, video visit, e-prescribing, billing, ops queues), how they depend on each other, the roles and permissions that exist, and the quirks a tester learns from experience (for example, "a video visit can't start until the provider's state license is verified for the patient's location"). This is what the critic checks *Actor realism* and *Required subsystems* against: "the real system" means this file. It also answers a question from the original plan, whether human plan writers do better because they know the system's interfaces: this file is where that knowledge is written down for the agent.
+- **`lessons.md`: what reviewers keep asking for.** Short, actionable rules learned from recurring review feedback, for example "Scheduling scenarios always include a patient and provider in different time zones." These are rules about how to write plans, not facts about the product.
+
+**Note format.** Each note is a few lines: the rule or fact, why it exists, which areas it applies to (tags such as `scheduling` or `consent`), and where it came from (seed content, a human edit, or a Coolhand PR). Keeping each note small and sourced makes Coolhand's PRs easy to review: a PR adds, changes or removes specific notes.
+
+**How the agent uses it.** Both files are loaded on every generate and revise run, in full. Memory is deliberately small: a test fails if the two files together go over a size budget (about 3,000 words), so it never crowds out the story. When it gets close, a person or a Coolhand PR consolidates notes instead of adding more.
+
+**How it changes.** Memory is changed only through pull requests, by Coolhand or by a person. The agent never writes to it during a run. That keeps runs stateless and keeps the PR as the single human gate on everything that shapes the generator.
+
+**Seed content.** We write `system-knowledge.md` in full as part of the demo content, and `lessons.md` with a handful of starter notes. Both follow the fake-data conventions.
+
+#### How the generator learns
+
+The agent doesn't learn across tickets by itself. Every run is stateless, and the Claude API keeps nothing between calls. Learning happens at two speeds:
+
+- **Within one ticket: immediately.** A revise run gets that ticket's current plan, the latest review comments and the earlier rounds' history (see Feedback source), so each version responds to what the reviewer asked for.
+- **Across tickets: only through merged PRs.** A lesson from one ticket reaches other tickets only once it is written into `generator/` (memory, templates, examples or criteria). Coolhand proposes these changes after it sees a pattern across tickets, and a developer merges them. Realistically this takes days, not minutes. Until then, a later ticket can repeat a mistake a reviewer already flagged on an earlier one.
+
+This is deliberate. Every behavior the generator learns is a reviewable, revertible change, and a single unusual review comment can't spread to every future plan. Two faster options were considered and set aside for the demo: pulling recent passed plans and review comments from other tickets into each run (immediate, but ungated and harder to test), and having the agent open its own PRs with draft `lessons.md` notes after failed reviews (gated, but overlaps with Coolhand and adds noise from one-off comments).
 
 ### 2. Generate the plan
 
@@ -191,7 +214,7 @@ The critic runs after the structural checks pass, so it judges quality rather th
 | --- | --- | --- |
 | Coverage | Every acceptance criterion (where present) and every in-scope compliance area has a scenario that genuinely exercises it, not just names it | Blocker |
 | Required subsystems | The plan specifies the environment and which telemedicine subsystems must be present (scheduling, video visit, e-prescribing, billing, etc.) for the scenarios to run | Blocker |
-| Actor realism | Test actors have the attributes the scenarios rely on, and nothing fictional that would not exist in the real system | Blocker |
+| Actor realism | Test actors have the attributes the scenarios rely on, and nothing that doesn't exist in the real system (as described in `generator/memory/system-knowledge.md`) | Blocker |
 | Negative and edge paths | Failure cases are covered, not just happy paths (unlicensed provider, expired consent, dropped connection mid-visit) | Minor |
 | Specificity | Scenarios are concrete enough to execute, not vague gestures | Minor |
 
@@ -209,6 +232,7 @@ The agent is not a persistent process that watches Jira. It is a function that r
 - **Postgres (shared coordination state)** — holds ticket claims and failed-attempt records so that every listener server agrees on who is working a ticket (see Triggering and recovery), plus the index of plan versions (see Plan storage and versions). The plan files themselves live in Jira.
 - **Agent run (stateless, per transition)** — assembles the context (story, acceptance criteria, compliance rules, and in revise mode the current plan and review comments), loads the generator's source material from `generator/`, and calls the Claude API. It then writes the plan and any comments back to the ticket and transitions the status. When the run ends, nothing stays resident.
 - **Division of labor** — your software owns everything stateful and side-effecting: Jira I/O, credentials, reading and writing tickets, moving statuses, retries. Claude owns the reasoning: turning inputs into a plan and judging it. Claude never touches Jira directly — it receives context and returns text — so the component with credentials and mutation rights stays firmly in your control.
+- **One Jira boundary, two implementations** — all Jira reads and writes go through a single interface in `app/jira_client/`: read a ticket, its comments and status history; add a comment or attachment; set a field; run a transition; parse and verify an incoming webhook. Nothing else in the system knows which Jira it is talking to. The first build implements Jira Data Center (the self-contained demo). A Jira Cloud implementation can be added later without touching the listener, claims, poller or agent (see Jira Cloud below).
 - **Coolhand Labs** — an external service, not a component we run. The agent run sends traces to it through the SDK. When a review passes or fails, the listener reports the comments and outcome for that plan version. Coolhand does its analysis on its own schedule and opens PRs against the `generator/` directory.
 
 **Implementation language.** Everything is written in Python: the listener service, the poller and the stateless agent runs. Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
@@ -225,6 +249,8 @@ Belt and suspenders: webhooks give speed, polling guarantees no ticket is strand
 - **TechOps alert** — each poll that finds stuck tickets sends a monitoring email to a TechOps contact with the count of tickets found stuck because of agent slowness or failure.
 
 **Atomic claim.** Claiming is a single conditional statement against a `claims` table (one row per ticket: `ticket_id` unique, `run_id`, `claimed_at`, `expires_at`, `released_at`). The statement inserts a row for the ticket, or takes over the existing row only if that claim was released or has expired, and returns whether this server won. Postgres guarantees that only one of any number of concurrent attempts succeeds, whether they come from duplicate webhooks, multiple servers, or a webhook and the poller at the same time. A server that loses the claim does nothing.
+
+**Verified webhooks.** Any listener reachable from outside the Docker network (for example, behind a tunnel for Jira Cloud) must verify each webhook's signature before acting on it. Jira signs webhooks with a shared secret (an HMAC in the `X-Hub-Signature` header), and the listener rejects any request whose signature doesn't match. Without this, anyone who finds the URL could send fake status changes. The listener ignores the webhook body's claims about status anyway and re-reads the ticket from Jira before acting, so even a valid but stale webhook can't trigger the wrong work. In the self-contained demo the listener isn't reachable from outside, but it verifies signatures there too, so the same code path is tested. Atlassian's Data Center docs describe webhook secrets, but the spike didn't set one, so Build stage 1 confirms that the Jira 11 webhook API accepts a secret and signs deliveries.
 
 **Mirrored to Jira for visibility.** After winning a claim, the run writes its run ID and start time to Jira custom fields, and the finish time when it releases. These fields are for people looking at the ticket. Postgres is the only source of truth for who holds a claim.
 
@@ -293,7 +319,29 @@ Jira and the listeners share a Docker network, so webhooks go straight from Jira
 - **The key is not committed to the repository.** The key's own text says "not for production use… do not distribute this to customers." The bootstrap step fetches it from Atlassian's developer page when it runs, or the person running the demo pastes it into `.env`.
 - **Demo-only security settings.** Jira 11 enforces two-step verification on password logins, disables basic auth, and asks admins to re-enter their password (WebSudo) for admin APIs. The demo starts Jira with two documented JVM flags, `-Datlassian.authentication.legacy.mode=true` and `-Djira.websudo.is.disabled=true`, so that bootstrap can log in once and create a personal access token. After that, the listener and agent use only that token (bearer auth). The README states that these settings are for a local demo only.
 - **Memory.** Jira needs about 2 GB on its own. The spike ran comfortably with Docker Desktop set to 8 GB.
-- **Fallback if local Jira stops working.** A "bring your own Jira Cloud" mode: the person running the demo provides a free Jira Cloud site and API token, the setup step configures it through the Cloud REST API, and the listener runs in poller-only mode because Jira Cloud can't reach a laptop without a tunnel. The spike showed it isn't needed now, so this is a fallback only, not part of the first build.
+- **Fallback if local Jira stops working:** Jira Cloud (see Jira Cloud below). The spike showed it isn't needed now, so it isn't part of the first build.
+
+### Jira Cloud
+
+Jira Cloud is the fallback if local Data Center stops working, and the likely target for any real deployment. The core design carries over unchanged: listener, poller, claims, failed attempts, plan versions, agent, self-check loop, `generator/` and Coolhand. The four statuses, six transitions and the listener-driven Begin Generation work the same way. What changes is contained in a Cloud implementation of `app/jira_client/` and a Cloud version of the bootstrap.
+
+**Reaching the listener.**
+
+- Cloud can only send webhooks to a public HTTPS URL with a certificate from a trusted authority. Self-signed certificates are rejected. A laptop needs a real tunnel or a hosted listener. Without one, the listener runs in poller-only mode, which the design already supports (the poller sweeps Ready for Test Planning, Generating and Revising).
+- Cloud retries failed deliveries with back-off, reportedly for up to 30 minutes, so duplicate and late deliveries are normal. The atomic claim already makes them harmless.
+
+**What the Cloud implementation changes.**
+
+| Area | Data Center (demo) | Cloud |
+| --- | --- | --- |
+| Bootstrap | Setup wizard, timebomb license, admin forms for statuses and workflow | No wizard or license. Statuses and workflows created over REST (the bulk workflow create endpoint), in a company-managed project |
+| Auth | Personal access token (bearer) | Account email and API token, or an Atlassian service account |
+| Identity | Usernames and user keys | Account IDs only. The agent's own comments are filtered out by its account ID |
+| Text format | Plain or wiki text | API v3 uses Atlassian Document Format (structured JSON) for comments and descriptions, so reading review comments and posting ours needs conversion |
+| Search | Classic JQL search | The newer JQL search endpoint with token-based paging. Cloud rate limits apply, so the poller keeps its queries small |
+| Webhook registration | `/rest/jira-webhook/1.0/webhooks` | Cloud admin webhook API or admin UI, with a secret set |
+
+**Plan tier.** On the Free plan, project permissions and roles can't be configured, and everyone with access acts as a project admin. The Reviewer role condition on Pass Review and Fail Review therefore can't be enforced on Free. A Cloud deployment that needs to control who reviews requires **Standard or above**. See also the open question on Free-plan validators.
 
 ### Bootstrap spike results (Oct 21, 2026)
 
@@ -341,12 +389,14 @@ generator/                 the generator's source material: what Coolhand PRs ch
   compliance/              telemedicine compliance rules
   criteria/                critic checklist and severities
   examples/                example plans
-  memory/                  generator memory
+  memory/
+    system-knowledge.md    the fictional telemedicine product: subsystems, roles, quirks
+    lessons.md             rules learned from recurring review feedback
 
 app/                       Python services
   listener/                webhook endpoint, poller, claims
   agent/                   generate, revise, self-check loop, critic
-  jira_client/             all Jira reads and writes
+  jira_client/             the single Jira interface; Data Center implementation (Cloud later)
   coolhand/                SDK wiring, feedback and outcome reporting
   db/                      coordination database schema and migrations
 
@@ -425,6 +475,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 ## Open questions
 
 - **License expiry behavior.** What Jira does when the 3-hour license runs out was not verified (see Bootstrap spike results). The warning and `make restart-jira` cover it in practice.
+- **Jira Cloud Free-plan validators.** A third-party source says the Free plan doesn't allow workflow conditions or validators. This is unconfirmed. If it's true, the comment-required validator on Fail Review won't work on Free. The no-feedback fallback in Feedback source covers it either way.
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
 - **Required comment on Fail Review.** Check whether Jira Data Center can natively require a comment on a transition screen, or whether it needs a Marketplace app. The revise run's no-feedback fallback covers us either way.
 - **Coolhand.** See the open questions under Improvement layer.
@@ -441,7 +492,7 @@ Everything the agent works from is dummy content written for this repository. No
 - **Compliance rules** (`generator/compliance/`): a short, simplified set of telemedicine rules covering consent, provider licensing by state, e-prescribing and data handling. They are clearly labeled as illustrative and not legal guidance.
 - **Critic criteria** (`generator/criteria/`): the critic checklist and severities from this plan.
 - **Example plans** (`generator/examples/`): one or two hand-written plans that show what good looks like. These double as the baseline for the hand-written comparison in Success criteria.
-- **Generator memory** (`generator/memory/`): starts with a few seed notes, so Coolhand has something to propose changes to (see the open question under Improvement layer).
+- **Generator memory** (`generator/memory/`): `system-knowledge.md` written in full, describing the fictional telemedicine product, and `lessons.md` with a handful of starter notes (see Generator memory).
 - **Stories** (`jira/seed/` and `stories/`): the one sample story loaded on first start, plus the 10 to 15 seed stories from Build stages.
 
 **Fake-data conventions.** Every template, example and story follows these, so nothing looks like real personal data:
