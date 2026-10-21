@@ -128,5 +128,5 @@ def from_env():
         return StubLLM()
     if mode != "claude":
         raise LLMError(f"LLM_MODE must be 'claude' or 'stub', not {mode!r}")
-    return ClaudeLLM(model=os.environ.get("AGENT_MODEL", "claude-opus-5-5"),
+    return ClaudeLLM(model=os.environ.get("AGENT_MODEL", "claude-sonnet-5-5"),
                      effort=os.environ.get("AGENT_EFFORT", "high"))

@@ -80,7 +80,7 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 | One agent run: generate or revise, check the claim is still held, attach, comment, set fields, Submit for Review or Resubmit for Review | [`app/agent/run.py`](app/agent/run.py) |
 | Which Jira comments count as review feedback (the latest In Review window, not written by the agent) | [`app/agent/feedback.py`](app/agent/feedback.py) |
 | Generating, revising and self-checking the plan: dependency-ordered generation, revision from review comments, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |
-| The model call (Claude Opus 5.5, or a stub for tests) | [`app/agent/llm.py`](app/agent/llm.py) |
+| The model call (Claude Sonnet 5.5, or a stub for tests) | [`app/agent/llm.py`](app/agent/llm.py) |
 | Every Jira read and write | [`app/jira_client/`](app/jira_client/) |
 | Coordination database schema: claims, runs, failed attempts, plan versions | [`app/db/migrations/`](app/db/migrations/) |
 | Load balancer in front of the two listener copies | [`deploy/load-balancer/nginx.conf`](deploy/load-balancer/nginx.conf) |
@@ -113,7 +113,7 @@ People use Start Test Planning, Pass Review and Fail Review. Only members of the
 
 ## The agent and the Claude API
 
-- **Model:** Claude Opus 5.5 (`claude-opus-5-5`) with adaptive thinking at `high` effort, set by `AGENT_MODEL` and `AGENT_EFFORT` in `.env`.
+- **Model:** Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort, set by `AGENT_MODEL` and `AGENT_EFFORT` in `.env`.
 - **Calls per plan:** one generation call, then one critic call, plus one fix call and one more critic call per fix round. There are at most 3 iterations.
 - **Caching:** everything in `generator/` is sent as a cached prefix, so after the first run it's billed at the cache-read rate.
 - **Refusals:** requests opt into the API's default server-side refusal fallback (`fallbacks: "default"`), so a safety decline is retried on Anthropic's recommended fallback model instead of failing the run.

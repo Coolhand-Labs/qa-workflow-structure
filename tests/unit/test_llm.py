@@ -29,12 +29,12 @@ class FakeStream:
 def message(text='{"ok": true}', stop_reason="end_turn"):
     usage = SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0, cache_creation_input_tokens=0)
     # A plain namespace has no private SDK attributes such as _request_id.
-    return SimpleNamespace(model="claude-opus-5-5", stop_reason=stop_reason, usage=usage,
+    return SimpleNamespace(model="claude-sonnet-5-5", stop_reason=stop_reason, usage=usage,
                            content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=text)])
 
 
 def claude(answer):
-    model = llm.ClaudeLLM(model="claude-opus-5-5", effort="high")
+    model = llm.ClaudeLLM(model="claude-sonnet-5-5", effort="high")
     sent = {}
 
     def stream(**kwargs):
@@ -51,7 +51,7 @@ REQUEST = llm.Request("generate", "instructions", "reference material", "the sto
 def test_returns_parsed_json_and_sends_cached_reference():
     model, sent = claude(message())
     assert model.complete(REQUEST) == {"ok": True}
-    assert sent["model"] == "claude-opus-5-5"
+    assert sent["model"] == "claude-sonnet-5-5"
     assert sent["thinking"] == {"type": "adaptive"}
     assert sent["output_config"]["format"]["schema"] == {"type": "object"}
     # The reference goes first so every call type shares one cached prefix.

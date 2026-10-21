@@ -237,6 +237,8 @@ The agent is not a persistent process that watches Jira. It is a function that r
 
 **Implementation language.** Everything is written in Python: the listener service, the poller and the stateless agent runs. Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
 
+**Model.** The agent uses Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort for every call (generate, revise, fix and critic). It is cheaper and faster than Opus, which matters because every story costs at least a generate call and a critic call. `AGENT_MODEL` in `.env` switches it, for example to `claude-opus-5-5` for comparison.
+
 ### Triggering and recovery
 
 Belt and suspenders: webhooks give speed, polling guarantees no ticket is stranded, and a claim with an expiry keeps agents from clashing. The listener and poller can run on several servers for redundancy, so every coordination decision goes through a shared Postgres database rather than local memory or Jira fields.
