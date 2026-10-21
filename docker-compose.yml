@@ -113,6 +113,7 @@ services:
       STATE_DIR: /repo/.state
     volumes:
       - ./jira:/repo/jira:ro
+      - ./stories:/repo/stories:ro
       - ./.state:/repo/.state
     command: ["python", "-u", "/repo/jira/bootstrap/bootstrap.py"]
 

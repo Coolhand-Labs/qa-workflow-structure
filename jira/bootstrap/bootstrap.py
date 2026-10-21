@@ -28,6 +28,7 @@ import time
 
 from jira_http import JiraError, JiraHttp
 from license import get_license_key
+from stories import read_story
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 JIRA_DIR = REPO / "jira"
@@ -425,8 +426,7 @@ def ensure_sample_story(jira):
     found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status"], "maxResults": 1}).json()
     if found["total"]:
         return found["issues"][0]["key"]
-    lines = (JIRA_DIR / "seed" / "sample-story.md").read_text().strip().splitlines()
-    summary, description = lines[0].strip(), "\n".join(lines[1:]).strip()
+    summary, description = read_story(JIRA_DIR / "seed" / "sample-story.md")
     issue = jira.post_json("/rest/api/2/issue", {"fields": {
         "project": {"key": PROJECT_KEY}, "issuetype": {"name": "Story"},
         "summary": summary, "description": description, "labels": [SAMPLE_LABEL],

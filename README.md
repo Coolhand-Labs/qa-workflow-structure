@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 2 of 9 (Compose skeleton).** `make demo` starts every container, configures Jira and creates the sample story. Two listener copies receive Jira's signed webhooks and log them; claiming tickets and running the agent come in stage 4, so moving a story into test planning doesn't generate a plan yet.
+> **Status: Build stage 3 of 9 (demo content).** `make demo` starts every container, configures Jira and creates the sample story; two listener copies receive Jira's signed webhooks. The agent's templates, compliance rules, examples and memory are written, plus 12 seed stories. Claiming tickets and running the agent come in stage 4, so moving a story into test planning doesn't generate a plan yet.
 
 ## Run it
 
@@ -28,6 +28,7 @@ Other commands:
 | Command | What it does |
 | --- | --- |
 | `make demo` | Start everything and configure Jira. Safe to run again. |
+| `make story FILE=stories/01-cancel-visit.md` | Create a story in Backlog from a file (or write one in the Jira UI) |
 | `make bootstrap` | Re-run the Jira configuration only |
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
 | `make down` | Stop everything and keep the data |
@@ -48,6 +49,25 @@ Other commands:
 | Custom fields the agent writes, such as `test_plan_version` | [`jira/fields/fields.json`](jira/fields/fields.json) |
 | The sample story | [`jira/seed/sample-story.md`](jira/seed/sample-story.md) |
 | The script that applies all of the above to a fresh Jira | [`jira/bootstrap/bootstrap.py`](jira/bootstrap/bootstrap.py) |
+
+### What the agent works from
+
+Everything the agent reads lives in [`generator/`](generator/). It's all fictional demo content, written for this repository, and it's what Coolhand's pull requests change.
+
+| What | Where |
+| --- | --- |
+| Test plan template | [`generator/templates/test-plan.md`](generator/templates/test-plan.md) |
+| Test user (actor) best practices and fake-data conventions | [`generator/templates/test-actors.md`](generator/templates/test-actors.md) |
+| Telemedicine compliance rules (illustrative, not legal guidance) | [`generator/compliance/`](generator/compliance/) |
+| Critic checklist and severities | [`generator/criteria/`](generator/criteria/) |
+| Hand-written example plans | [`generator/examples/`](generator/examples/) |
+| Generator memory: the fictional product **DemoCare**, and lessons from reviews | [`generator/memory/`](generator/memory/) |
+
+### Stories
+
+[`stories/`](stories/) has 12 fictional seed stories: some with acceptance criteria and some without, some touching compliance areas and some not. The first line of a file is the story's title and the rest is its description; `<!-- comments -->` are notes for people and are stripped before the story reaches Jira. `12-pharmacist-review.md` is built to fail the critic (DemoCare has no pharmacist role) and is used by a failure drill.
+
+To write your own, copy one of these files, then `make story FILE=stories/<your-file>.md`. Or create a story in the Jira UI.
 
 ### The code
 
@@ -93,4 +113,4 @@ People use Start Test Planning, Pass Review and Fail Review. Only members of the
 - **Generated secrets** (the agent's token, the webhook secret and the cached license key) are written to `.state/`, which git ignores. `make reset` deletes them.
 - **Changing the workflow:** bootstrap only imports the workflow if it doesn't exist yet, because Jira can't replace an active workflow in place. After editing `jira/workflow/qa-test-planning.xml`, run `make reset`.
 
-All names and data in this demo are fictional. Never put real patient or personal data in it.
+All names and data in this demo are fictional. Never put real patient or personal data in it. `make test` enforces the fake-data conventions (example.com emails, 555-01xx phone numbers, `TEST-` identifiers) on everything in `generator/` and `stories/`.
