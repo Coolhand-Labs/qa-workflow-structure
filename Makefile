@@ -1,4 +1,4 @@
-.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills test
+.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics test
 
 COMPOSE := docker compose
 
@@ -87,6 +87,10 @@ drills:
 ## drill-<name>: one failure drill, e.g. make drill-kill-run (list: python3 drills/run.py)
 drill-%:
 	python3 drills/run.py $*
+
+## metrics: check the success criteria against what has happened so far (Jira history and the coordination database)
+metrics:
+	python3 scripts/metrics.py
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:

@@ -4,14 +4,20 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 7 of 9 (poller and failure drills).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. Two listener copies share the work, and stopping one loses nothing. A poller recovers anything the webhooks miss (a lost webhook, a crashed or hung run, the database coming back), and `make drills` shows each recovery path working.
+**What it shows:** use **Start Test Planning** on a story and, within seconds, a listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** finishes it. **Fail Review** starts a revision: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment. The point is reliability: two listener copies share the work without ever running a story twice, and a poller recovers anything the webhooks miss (a lost webhook, a crashed or hung run, a database outage). `make drills` shows each recovery path working.
 
 ## Run it
 
-You need Docker with at least 8 GB of memory available to it.
+You need:
+
+- Docker (Docker Desktop or Docker Engine with Compose v2), with at least 8 GB of memory available to it
+- `make`, `git` and `python3` (for `make open`, the tests, drills and metrics)
+- ports 8080 (Jira), 8090 (listener) and 8025 (mail) free, or other ports set in `.env`
+- an Anthropic API key, or `LLM_MODE=stub` in `.env` for free placeholder plans
 
 ```sh
-cp .env.example .env     # then set ANTHROPIC_API_KEY
+git clone <this repository> && cd qa-workflow-structure
+cp .env.example .env     # then set ANTHROPIC_API_KEY (and COOLHAND_API_KEY, optional)
 make demo
 ```
 
@@ -35,13 +41,25 @@ Other commands:
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
 | `make down` | Stop everything and keep the data |
 | `make reset` | Stop everything and delete all data, back to a fresh first start |
-| `make test` | Unit tests, plus claim tests against the coordination database (20 concurrent claimers, exactly one winner) |
+| `make test` | Unit tests, plus claim and poller tests against the coordination database (20 concurrent claimers, exactly one winner). Free; no Jira needed. |
 | `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
-| `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Set `LLM_MODE=stub` to run it without the Claude API. |
+| `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Uses whatever model the listener runs (about 15 cents on Sonnet; free with `LLM_MODE=stub` in `.env` and `make demo` again). |
 | `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
-| `make smoke-redundancy` | Sends one webhook 11 times across both listener copies (expects exactly one run), then stops one copy and checks the next webhook still gets a plan. Use `LLM_MODE=stub` unless you want to pay for two plans. |
+| `make smoke-redundancy` | Sends one webhook 11 times across both listener copies (expects exactly one run), then stops one copy and checks the next webhook still gets a plan. Generates two plans with whatever model the listener runs; `make drill-duplicate` runs the same checks for free. |
 | `make drills` | Run every failure drill (about 10 minutes, free: stub model and short timings, restored afterwards). `make drill-<name>` runs one: `duplicate`, `kill-run`, `late-finish`, `cutoff`, `webhooks-off`, `db-down`, `no-feedback`, `self-check-cap`. See [`drills/run.py`](drills/run.py) for what each one checks. |
+| `make metrics` | Check the success criteria against what has happened so far: every story got a run, webhook pickup time, no duplicate work, run times, and plan quality (from Jira's history and the coordination database) |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
+
+## A 10-minute demo script
+
+1. **Start.** `make demo` (already running? skip), then `make open` and log in as `reviewer` / `reviewer-demo`. In a terminal, run `make agent-logs`.
+2. **The trigger.** On the board, drag `QA-1` from **Backlog** to **Ready for Test Planning**. Within a few seconds it moves to **Generating** on its own: the webhook reached a listener, which claimed the story and moved it. In the logs, one listener copy claims it; the other receives the follow-up webhook for the move to Generating and skips it as "already claimed".
+3. **The plan.** About a minute later `QA-1` lands in **In Review** (reload the board). Open it: `test-plan-QA-1-v1.md` is attached, with a comment announcing it. The plan follows [`generator/templates/test-plan.md`](generator/templates/test-plan.md): scope, preconditions, fake test users, scenarios covering each acceptance criterion, teardown.
+4. **A failed review.** Use **Fail Review** and type what's missing, for example "Add a scenario where the provider's license expired the day before the visit." It moves to **Revising**, and about a minute later back to **In Review** with `test-plan-QA-1-v2.md` and a comment answering your feedback.
+5. **Pass.** Use **Pass Review**. The story moves to **Ready for Development**.
+6. **Reliability.** Run `make drill-kill-run`. It starts a story, kills the listener copy that's writing its plan mid-run, and shows the poller recovering it on the other copy. The TechOps alert lands in the mail catcher (<http://localhost:8025>). `make drill-webhooks-off` shows the poller picking up a story with Jira's webhook switched off. Drills use a free placeholder model.
+7. **Proof.** `make metrics` shows the success criteria: every story got a run, how fast, and that nothing was ever done twice.
+8. **Improvement loop (optional).** With `COOLHAND_API_KEY` set, the Coolhand dashboard shows every Claude call, and your Pass Review and Fail Review as feedback on the call that wrote each plan.
 
 ## Use Jira during the demo
 

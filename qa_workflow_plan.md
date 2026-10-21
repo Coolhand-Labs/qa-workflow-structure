@@ -408,16 +408,16 @@ generator/                 the generator's source material: what Coolhand PRs ch
 
 app/                       Python services
   listener/                webhook endpoint, poller, claims
-  agent/                   generate, revise, self-check loop, critic
+  agent/                   generate, revise, self-check loop, critic; improvement.py reports to Coolhand
   jira_client/             the single Jira interface; Data Center implementation (Cloud later)
-  coolhand/                SDK wiring, feedback and outcome reporting
   db/                      coordination database schema and migrations
 
 deploy/
   load-balancer/           nginx config for the listener copies
 
 stories/                   example stories for `make story`
-drills/                    scripted failure drills
+drills/                    scripted failure drills (make drills)
+scripts/                   metrics.py: the success criteria from Jira history and the coordination database
 tests/
 ```
 
