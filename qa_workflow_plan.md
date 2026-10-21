@@ -1,0 +1,459 @@
+# QA Test Plan Automation — Jira Workflow Plan
+
+Oct 13, 2026 · @Keith Weinberg · Updated Oct 21, 2026
+
+QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top.
+
+## Overview
+
+The system has three layers that work together:
+
+1. **Generation** — an agent picks up a QA user story and creates the test plan.
+2. **Per-ticket revision loop** — when a review fails, the agent revises the plan using the Jira comments left during review as its feedback.
+3. **Improvement layer** — Coolhand Labs passively observes review comments and pass/fail rates across tickets over time, and suggests changes to how the generator itself works. It tunes the generator; it does not edit individual plans.
+
+## Scope and assumptions
+
+- **Demonstration system.** This build demonstrates Jira-triggered agent automation. It is not a production deployment. Where production would differ (for example a managed database), the plan says so.
+- **Self-contained, one command.** Someone clones this repository and runs one command to get a running Jira and the full system, with a sample story ready to go (see Demo deployment).
+- **Writes plans only.** The system generates and revises test plans. It does not run them: creating test actors, executing scenarios and tearing down are described *in* the plan for whoever runs it later, and nothing in this system performs them.
+- **No PHI or PII.** By rule, demo tickets, comments, test actors and data contain no protected health information or personally identifiable information. Every actor is fictional. Telemedicine compliance rules serve only as a source of test scenarios.
+- **All content is dummy content we create.** Templates, compliance rules, examples and stories are written for this repository (see Demo content). No client materials, skills library or existing agents are used; the repository's own `generator/` and `app/agent/` directories are the sample agent areas.
+- **Coolhand Labs is a third-party product** ([coolhandlabs.com](https://coolhandlabs.com)). We integrate with it and do not build it. It is optional in the demo: without a Coolhand API key, everything else runs and the improvement layer is simply off.
+
+## Jira statuses
+
+Four workflow statuses carry a story through test planning:
+
+- **Ready for Test Planning**: the story is ready. Entering this status starts test planning.
+- **Generating**: the agent is creating the test plan.
+- **In Review**: the test plan is waiting for review.
+- **Revising**: the review failed, and the agent is regenerating the plan from the review comments.
+
+Two statuses sit at either end and are not part of this workflow: **Backlog** (before) and **Ready for Development** (after). The demo's Jira includes them so the full path can be shown.
+
+**Pass Review and Fail Review are transitions, not statuses.** The reviewer uses **Pass Review** to move the ticket from In Review to Ready for Development, or **Fail Review** to move it to Revising. The reviewer is a human at first. Later it could be a separate review agent with its own Jira account and the Reviewer role, using the same transitions, with no change to the workflow.
+
+## Transitions and triggers
+
+Each status change fires the next step:
+
+- Entering **Ready for Test Planning** fires a Jira Automation rule that immediately moves the story to **Generating**. Entering Generating is what triggers the agent (see Triggering and recovery). This keeps the trigger points symmetric: the agent always starts on entering a status where it does the work (Generating or Revising).
+- When generation completes, the agent moves the story to **In Review**.
+- The reviewer picks a transition: **Pass Review** moves the story to **Ready for Development**; **Fail Review** moves it to **Revising**.
+- Entering **Revising** re-triggers the agent — this time with the review comments as input — and it sends the story back to **In Review**.
+- The In Review → Revising → In Review loop repeats until the plan passes.
+
+&#91;embedded content: test planning workflow · 4 states, 1 review loop\]
+
+### Jira transition rules
+
+Each row is one transition: the statuses it connects, what fires it, any condition that must hold, and what happens next. Jira's own job on every automated step is to fire a webhook. The actions in the last column are done by the listener or the agent run when the webhook arrives, not by Jira post-functions.
+
+| Transition | From → To | Trigger | Condition | What happens next |
+| --- | --- | --- | --- | --- |
+| Start Test Planning | Backlog → Ready for Test Planning | Manual, by QA or automation when story is refined | None. Missing acceptance criteria are flagged by the agent, not blocked (see Gather context) | Jira Automation fires Begin Generation |
+| Begin Generation | Ready for Test Planning → Generating | Auto, Jira Automation rule on entering Ready for Test Planning | None | Webhook to the listener, which claims the ticket and starts a generate run |
+| Submit for Review | Generating → In Review | Auto, made by the agent when it posts the plan | Plan version 1 attached | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
+| Pass Review | In Review → Ready for Development | Manual, reviewer approves | Reviewer role | Webhook to the listener, which records the pass in `plan_versions` and reports it to Coolhand |
+| Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role; a comment is required on the transition screen | Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
+| Resubmit for Review | Revising → In Review | Auto, made by the agent when it posts the revised plan (or, with no feedback, after asking the reviewer for comments) | A new plan version attached, or a request-for-feedback comment posted | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
+
+## Plan storage and versions
+
+Every plan the agent posts is a new, numbered version. Old versions are never overwritten.
+
+- **Stored as Jira attachments.** Each version is a Markdown file attached to the ticket, named `test-plan-<TICKET>-v<N>.md` (for example `test-plan-QA-123-v2.md`). Jira attachments can't be edited in place, so the version history is kept for free, and the reviewer can open any version without leaving the ticket. Confluence would give nicer rendering, but it adds a second system to set up and permission, which this demo doesn't need.
+- **Current version field.** A Jira custom field, `test_plan_version`, holds the number of the latest version so the reviewer always knows which file to read.
+- **Announcement comment.** With each version the agent posts a short comment linking the attachment. For a revision, the comment lists each review comment and how the new version addresses it, or why it doesn't.
+- **Recorded in Postgres.** A `plan_versions` table (`ticket_id`, `version`, `run_id`, `attachment_id`, `created_at`, `review_outcome`) links each version to the run that produced it. This is how a review outcome and its comments, arriving hours later, get attached to the right Coolhand trace. `review_outcome` is filled in when the reviewer uses Pass Review or Fail Review.
+
+## Feedback source
+
+The revision feedback comes from the Jira comments left on the ticket during review. When a review fails and the ticket enters **Revising**, the agent reads those comments and uses them to revise the plan. The comments are the single source of truth for what needs to change on that ticket.
+
+**Which comments count.** A comment counts as review feedback if:
+
+- it was created during the **latest In Review window**, between the ticket entering In Review (from the Jira status history) and the Fail Review transition, and
+- it was **not written by the agent**. The agent posts through a dedicated Jira service account, so its own comments (missing acceptance criteria flags, timeout notices, version announcements) are filtered out by author.
+
+Any human's comment in that window counts, not only the reviewer's, so a developer who weighs in during review is heard too.
+
+**What a revise run receives.**
+
+- **The current plan version.** The agent revises it instead of starting over, so parts the reviewer didn't object to stay stable.
+- **The latest round's comments.** These are the changes it must make.
+- **Earlier rounds' comments and the agent's responses**, as history only. This stops a revision from undoing a fix made in an earlier round. If an old comment conflicts with a newer one, the newer one wins.
+- **The story, acceptance criteria and compliance rules**, as in a generate run.
+
+**No feedback.** Fail Review should require a comment: the transition screen asks for one. If a ticket still reaches Revising with no human comments in the window (for example, someone moved it by hand), the revise run doesn't guess. It posts a comment asking the reviewer what to change, creates no new version, and moves the ticket back to In Review. This doesn't count as a failed attempt.
+
+**Sent to Coolhand.** The same set of comments is reported to Coolhand as human feedback on the plan version that was reviewed, together with the fail outcome.
+
+## Improvement layer (Coolhand Labs)
+
+Coolhand Labs ([coolhandlabs.com](https://coolhandlabs.com)) is a third-party platform that monitors AI agents in production, analyzes their LLM calls along with human feedback and outcome signals, and delivers suggested fixes as pull requests. It sits on top of the live loop and works passively over time. It does not edit individual test plans.
+
+**What we send it.** Coolhand learns from data we push to it, not by reading Jira itself:
+
+- **LLM traces.** The agent's Claude calls (generation, critic, revision) are instrumented with Coolhand's Python SDK.
+- **Human feedback.** The review comments left during In Review (see Feedback source for which ones count), attached to the run that produced the plan version under review through the `plan_versions` table.
+- **Outcome signals.** The review result (pass or fail) for each plan version, which gives pass/fail rates across tickets.
+
+From these it spots recurring patterns, not one-offs, in what reviewers flag and what fails. It then proposes changes to the generator's source material as pull requests. The PR is the human gate: nothing touches the generator until a developer merges it, and every change can be reviewed and reverted.
+
+**What it changes.** It targets four artifacts, all files in this repository's `generator/` directory (see Repository layout): the test plan and test actor templates, the generator's memory, its example sets, and its critic criteria. The agent loads these files on every run, so a merged PR takes effect on the next run with no other change. For Coolhand to open PRs, the person running the demo pushes their copy of this repository to GitHub and connects Coolhand to it.
+
+**Open questions:**
+
+- Confirm the SDK supports attaching feedback and outcomes after the fact. A review can happen hours after the LLM call, so we need a trace or run ID to correlate them. The `plan_versions` table gives us the run ID; the question is what the SDK accepts.
+- Plan tier. Free allows 5 suggestions/week and charges $2 per PR, which is likely enough for a demo.
+- Define "the generator's memory" concretely: which files go in `generator/memory/`, and what the agent does with them.
+
+## Test plan template
+
+The agent fills this template for every QA user story. The template lives at `generator/templates/test-plan.md`. Sections:
+
+1. **Scope** — what this story covers and what is explicitly out of scope.
+2. **Preconditions** — the environment, the telemedicine subsystems that must be present, and the system state and configuration required before the test runs.
+3. **Test actors and data** — the fake users this plan needs (see below). Each plan creates its own throwaway set and tears it down at the end; no shared fixtures across plans.
+4. **Test scenarios** — the cases to run, each with steps and expected results.
+5. **Teardown** — removing the throwaway actors and any data they created.
+
+### Test actors and data
+
+Telemedicine tests need realistic actors across roles. Per plan, the agent specifies which roles it needs, how many of each, and the attributes that matter for the story. The actor templates live at `generator/templates/test-actors.md`:
+
+- **Patients** — demographics, insurance status, medical history flags, consent state.
+- **Providers** — specialty, licensing and state coverage, availability, credentialing status.
+- **Ops personnel** — role and permission level, queues or regions handled.
+
+Every actor is fake, scoped to this plan, and removed at teardown.
+
+## Agent design
+
+The agent turns a user story into a filled template in three stages, with a self-check before it posts.
+
+&#91;embedded content: test plan agent · 3 stages, 1 self-check loop\]
+
+### 1. Gather context
+
+The agent works from a deliberately narrow set of inputs, so plans stay specific rather than generic:
+
+- **The user story** — always.
+- **Acceptance criteria already in the ticket** — used when present, but the agent does not assume they exist and never invents them.
+- **Telemedicine compliance rules** — the one standing reference, always in context (`generator/compliance/`).
+- **In revise mode only:** the current plan version and the review comments, current round and history (see Feedback source).
+
+Alongside these inputs, the agent loads the generator's source material from `generator/`: templates, memory, examples and critic criteria. This is where Coolhand's merged suggestions take effect. When a ticket has no acceptance criteria, the agent still generates from the story and compliance rules, but posts a comment flagging the thin input. The plan is never blocked; the gap is just made visible, which also nudges people toward better-specified tickets over time. This flag comment is the agent talking to humans, and is separate from the review comments that feed the revision loop.
+
+### 2. Generate the plan
+
+The agent fills the template section by section, in an order where each section feeds the next:
+
+1. **Scope** first — this gates everything else.
+2. **Scenarios** — driven by the scope and acceptance criteria.
+3. **Preconditions** — the environment, required telemedicine subsystems and starting system state that the scenarios need in order to run.
+4. **Test actors and data** — derived from what the scenarios actually need.
+5. **Teardown** — derived from the actors and data created.
+
+This ordering keeps the sections consistent: preconditions, actors and teardown fall out of the scenarios rather than being guessed separately. The generation order differs from the template's reading order (Scope, Preconditions, Actors, Scenarios, Teardown). The agent generates in dependency order and assembles the output in template order. Compliance rules act as a scenario source — consent, provider licensing by state, and data handling each imply test cases — but only where the scope touches them. A story that does not go near those areas gets no compliance scenarios padded in; scope decides.
+
+### 3. Self-validate
+
+Self-validation is two passes, run inside the Generating or Revising status — no new Jira status. The structural checks run first; a separate critic step, not the generator grading its own draft, then looks at the finished plan with the acceptance criteria in hand:
+
+- **Structural checks** — objective and cheap: every section filled, every acceptance criterion maps to at least one scenario, every actor referenced is defined and torn down.
+- **Substantive critic pass** — a fresh-eyes review of quality: are the scenarios meaningful, do they cover edge cases and negative paths, is the test data realistic for the story.
+
+If either pass finds gaps, the agent loops back and revises before posting. A clean plan posts to the ticket and moves it to In Review, where the reviewer (human, or later a review agent) is the second level of review.
+
+#### Bounding the loop
+
+The self-check loop is bounded so a run always finishes and never strands a ticket:
+
+- **Iteration cap.** At most 3 iterations per run (configurable): the initial draft plus up to 2 fix rounds. Each fix round changes only the sections the checks flagged, using the critic's findings as input, instead of regenerating the whole plan.
+- **Time budget.** The run doesn't start another iteration if doing so risks going past the claim expiry. The default budget is 10 minutes of the 15-minute expiry (configurable, and always less than the expiry). This keeps the self-check from turning a slow run into a late finisher.
+- **When the cap or budget is hit with blockers remaining**, the agent posts its best draft anyway and moves the ticket to In Review:
+  - An **Unresolved critic blockers** section at the top of the plan lists each remaining blocker and what the critic found.
+  - A custom field (`critic_blockers_unresolved`, true/false) is set so these plans can be counted and filtered.
+  - The reviewer decides: Pass Review if the blockers are acceptable, or Fail Review with comments, which starts a normal revise run.
+- **This is not a failed attempt.** It doesn't count toward the failed-attempt cutoff, because the run finished and produced a plan. Failed attempts are reserved for runs that crash, hang or finish late.
+- **Same rules in revise mode.** Revise runs use the same cap, budget and fallback.
+
+Plans posted with unresolved blockers are also a strong signal for Coolhand. Repeated blockers of the same kind point to a gap in the templates, examples or criteria, which is exactly what its PRs target.
+
+#### Critic checklist
+
+The critic runs after the structural checks pass, so it judges quality rather than re-checking completeness. A small set of pointed checks, each with a severity. The checklist lives at `generator/criteria/`, so Coolhand can propose changes to it:
+
+| Check | What it asks | Severity |
+| --- | --- | --- |
+| Coverage | Every acceptance criterion (where present) and every in-scope compliance area has a scenario that genuinely exercises it, not just names it | Blocker |
+| Required subsystems | The plan specifies the environment and which telemedicine subsystems must be present (scheduling, video visit, e-prescribing, billing, etc.) for the scenarios to run | Blocker |
+| Actor realism | Test actors have the attributes the scenarios rely on, and nothing fictional that would not exist in the real system | Blocker |
+| Negative and edge paths | Failure cases are covered, not just happy paths (unlicensed provider, expired consent, dropped connection mid-visit) | Minor |
+| Specificity | Scenarios are concrete enough to execute, not vague gestures | Minor |
+
+**Severity model.** Blockers trigger a fix round before the plan can post, up to the iteration cap (see Bounding the loop). Minor issues don't block. They are noted inline and carried into the plan as flagged caveats for the reviewer to weigh. This keeps a cosmetic nit from triggering a fix round, and gives the reviewer the critic's own reservations alongside the plan.
+
+The required-subsystems check pairs with the template: the environment and required subsystems are specified in the **Preconditions** section, since the test environment must bring up the right modules or the test fails for the wrong reason.
+
+## Runtime architecture
+
+The agent is not a persistent process that watches Jira. It is a function that runs on a trigger. Only two small components are always on: the listener, which can run on several servers for redundancy, and a shared Postgres database for coordination.
+
+&#91;embedded content: runtime architecture · listener, stateless run, batch improvement job\]
+
+- **Listener service (always on, deliberately thin)** — receives Jira webhooks, backed by a slower poller that catches anything the webhooks miss (see Triggering and recovery below). It does three things: notices that a ticket needs the agent and starts a run on the server that won the claim; records review outcomes in `plan_versions` when Pass Review or Fail Review fires; and reports those outcomes and comments to Coolhand.
+- **Postgres (shared coordination state)** — holds ticket claims and failed-attempt records so that every listener server agrees on who is working a ticket (see Triggering and recovery), plus the index of plan versions (see Plan storage and versions). The plan files themselves live in Jira.
+- **Agent run (stateless, per transition)** — assembles the context (story, acceptance criteria, compliance rules, and in revise mode the current plan and review comments), loads the generator's source material from `generator/`, and calls the Claude API. It then writes the plan and any comments back to the ticket and transitions the status. When the run ends, nothing stays resident.
+- **Division of labor** — your software owns everything stateful and side-effecting: Jira I/O, credentials, reading and writing tickets, moving statuses, retries. Claude owns the reasoning: turning inputs into a plan and judging it. Claude never touches Jira directly — it receives context and returns text — so the component with credentials and mutation rights stays firmly in your control.
+- **Coolhand Labs** — an external service, not a component we run. The agent run sends traces to it through the SDK. When a review passes or fails, the listener reports the comments and outcome for that plan version. Coolhand does its analysis on its own schedule and opens PRs against the `generator/` directory.
+
+**Implementation language.** Everything is written in Python: the listener service, the poller and the stateless agent runs. Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
+
+### Triggering and recovery
+
+Belt and suspenders: webhooks give speed, polling guarantees no ticket is stranded, and a claim with an expiry keeps agents from clashing. The listener and poller can run on several servers for redundancy, so every coordination decision goes through a shared Postgres database rather than local memory or Jira fields.
+
+- **Webhooks (primary)** — a status change into Generating or Revising fires a webhook, which starts generation or revision right away. Pass Review and Fail Review also fire webhooks so the listener can record outcomes. Jira may deliver the same webhook more than once, and with several servers behind a load balancer the copies can land on different servers. The claim (below) makes this harmless.
+- **Claim on start, release on stop** — before starting a run, a server claims the ticket in Postgres. When the run finishes, it releases the claim. A ticket with a live claim is skipped by every other server, so no duplicate work.
+- **Claim expiry** — configurable, 15 minutes by default. A claim that is older than the expiry and was never released is treated as abandoned: the previous run is assumed to have crashed or hung, and a new run may take over.
+- **Poller (safety net)** — runs on a slower schedule with two independent, configurable settings, each 15 minutes by default. State age: how long a ticket must sit unclaimed in Generating or Revising before the poller works it. Claim expiry: as above. Keeping these separate lets polling be the only mechanism in a deployment that can't or won't use webhooks, by lowering the state age.
+- **One poller at a time** — every server runs the poller schedule, but each poll first takes a Postgres advisory lock. A server that can't get the lock skips that cycle. This prevents duplicate sweeps and duplicate TechOps alerts.
+- **TechOps alert** — each poll that finds stuck tickets sends a monitoring email to a TechOps contact with the count of tickets found stuck because of agent slowness or failure.
+
+**Atomic claim.** Claiming is a single conditional statement against a `claims` table (one row per ticket: `ticket_id` unique, `run_id`, `claimed_at`, `expires_at`, `released_at`). The statement inserts a row for the ticket, or takes over the existing row only if that claim was released or has expired, and returns whether this server won. Postgres guarantees that only one of any number of concurrent attempts succeeds, whether they come from duplicate webhooks, multiple servers, or a webhook and the poller at the same time. A server that loses the claim does nothing.
+
+**Mirrored to Jira for visibility.** After winning a claim, the run writes its run ID and start time to Jira custom fields, and the finish time when it releases. These fields are for people looking at the ticket. Postgres is the only source of truth for who holds a claim.
+
+**Late finishers.** A run that goes past the claim expiry may finish after a replacement has started. Just before writing anything back to Jira, every run checks in Postgres that its `run_id` still holds the claim. If it doesn't, it:
+
+- discards its output,
+- writes a comment to the ticket saying it timed out, with the timestamp,
+- notifies an ops user by email that a late finish occurred, and
+- records a late-finish failure (see below).
+
+There is a small remaining gap: a claim could expire between the check and the Jira write. Closing it fully would need Jira to support conditional writes, which it doesn't. For this demo we accept the gap. The time budget in Bounding the loop keeps runs well under the expiry, which makes it rare.
+
+**Failed-attempt cutoff.** Two kinds of failure count toward the same limit: late finishes (reported by the run itself) and expired claims (a run that crashed or hung and never released, recorded by whichever server takes the ticket over). Once the current status window has more than 3 failed attempts (configurable), no further runs are started on that ticket in that status, from either webhooks or the poller. The poller lists these tickets in its TechOps alert as needing manual attention instead of retrying them.
+
+**Counting only the current status window.** A ticket can bounce between In Review and Revising many times, and each entry into a status starts a new window. Failures from earlier windows never count:
+
+- Every failed attempt is recorded in a Postgres `failed_attempts` table (`ticket_id`, `run_id`, `kind` (late finish or expired claim), `occurred_at`). The count is mirrored to a Jira custom field for visibility.
+- Before deciding whether to start a run, the webhook path and the poller look up when the ticket entered its current status (from the Jira status history) and count only failures after that moment.
+- Because the window is read from status history rather than reset by a run, it stays correct even when someone moves the ticket by hand.
+
+**Where state lives.**
+
+- **Postgres** holds the source of truth: claims, failed attempts and plan versions. In the demo it is a container of its own, separate from Jira's database, so the Postgres-outage drill can stop it without taking Jira down. In production it would be a managed instance with automatic failover. If it is unavailable, no new claims are made and no runs start. Tickets wait in Generating or Revising, and the poller picks them up once the database is back. Nothing is corrupted or duplicated.
+- **Jira custom fields** hold only visibility mirrors: run ID, started at, finished at, failed-attempt count. These are fields, not statuses, so the four-status workflow is unchanged.
+
+## Demo deployment
+
+The ideal deployment is a self-contained demo: clone the repository, run one command, and get a running Jira plus the full system.
+
+### What one command gives you
+
+`make demo` (a thin wrapper around Docker Compose) does the following:
+
+1. Checks `.env` for the required keys and stops with a clear message if one is missing. `ANTHROPIC_API_KEY` is required. `COOLHAND_API_KEY` is optional; without it the improvement layer is off.
+2. Starts every container (see Containers below).
+3. Waits for Jira to finish starting. A first start takes about 3 minutes; the command shows progress instead of looking hung.
+4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the Jira Automation rule (imported, then enabled), the webhooks pointing at the listener, the agent's service account with its personal access token, and a reviewer account. This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
+5. Creates **one sample story** in **Backlog**, with acceptance criteria and fictional content. It is deliberately not moved into test planning, so the person running the demo can use Start Test Planning themselves and watch the trigger fire.
+6. Prints the URLs and demo logins: Jira, the mail viewer, and the listener's health page.
+
+Other commands:
+
+- `make story FILE=stories/<name>.md` creates a new story in Backlog from a Markdown file. Stories can also be written directly in the Jira UI. Either way, using Start Test Planning moves them into generation.
+- `make down` stops everything and keeps the data. `make reset` wipes it back to a fresh first start.
+- `make restart-jira` restarts Jira only, which also gives the timebomb license a fresh 3 hours.
+- `make drill-<name>` runs one of the scripted failure drills (see Build stages).
+
+### Containers
+
+| Container | Purpose |
+| --- | --- |
+| Jira | Jira Software Data Center, from Atlassian's official `atlassian/jira-software` image |
+| Jira database | Postgres, used only by Jira |
+| Coordination database | Postgres for `claims`, `failed_attempts` and `plan_versions`, kept separate from Jira's database |
+| Listener (×2) | Two copies of the listener and poller, to demonstrate redundancy |
+| Load balancer | Sends Jira's webhooks to either listener copy |
+| Mail catcher | Captures the ops and TechOps emails so they can be viewed in a browser instead of being sent |
+
+Jira and the listeners share a Docker network, so webhooks go straight from Jira to the load balancer. No public URL or tunnel is needed.
+
+### Running Jira locally
+
+- **Data Center is the only option that runs locally.** Jira Cloud can't be self-hosted. Atlassian stopped selling new Data Center licenses, including trials, on March 30, 2026, and Data Center reaches end of life on March 28, 2029.
+- **Version.** Jira Software Data Center 11.3 (the current LTS), from the official `atlassian/jira-software:11.3` image, with Postgres 16 for Jira's database.
+- **Licensing uses Atlassian's developer "timebomb" license.** Atlassian publishes a 10-user Jira Software Data Center key for development and testing. Its expiry is stored as a duration (3 hours), not a date, and the 3 hours count from each Jira start. A restart gives a fresh 3 hours, so the demo has no hard session limit as long as Jira is restarted every few hours.
+- **The key is not committed to the repository.** The key's own text says "not for production use… do not distribute this to customers." The bootstrap step fetches it from Atlassian's developer page when it runs, or the person running the demo pastes it into `.env`.
+- **Demo-only security settings.** Jira 11 enforces two-step verification on password logins, disables basic auth, and asks admins to re-enter their password (WebSudo) for admin APIs. The demo starts Jira with two documented JVM flags, `-Datlassian.authentication.legacy.mode=true` and `-Djira.websudo.is.disabled=true`, so that bootstrap can log in once and create a personal access token. After that, the listener and agent use only that token (bearer auth). The README states that these settings are for a local demo only.
+- **Jira Automation is included.** Automation for Jira 11.3.12 is bundled, so the Begin Generation rule needs no extra app.
+- **Memory.** Jira needs about 2 GB on its own. The spike ran comfortably with Docker Desktop set to 8 GB.
+- **Fallback if local Jira stops working.** A "bring your own Jira Cloud" mode: the person running the demo provides a free Jira Cloud site and API token, the setup step configures it through the Cloud REST API, and the listener runs in poller-only mode because Jira Cloud can't reach a laptop without a tunnel. The spike showed it isn't needed now, so this is a fallback only, not part of the first build.
+
+### Bootstrap spike results (Oct 21, 2026)
+
+A throwaway spike, run outside the repository, proved that every piece of Jira setup can be scripted against a fresh Jira 11.3 container. No database snapshot and no manual steps are needed.
+
+| Setup step | Result | How |
+| --- | --- | --- |
+| Start Jira | Works. About 1 minute to first run on a cold start, about 1 minute per restart, and another minute before the admin APIs stop returning 503 | Official image; database settings through `ATL_JDBC_*` variables |
+| Setup wizard (app properties, license, admin, mail) | Works with no browser | Plain HTTP form posts, 4 steps. The image has no variables for the license or admin account, so the wizard can't be skipped any other way |
+| Timebomb license | Accepted and valid. Expiry was 3 hours after each restart | Wizard license step; checked through the license REST endpoint |
+| API authentication | Works after the two demo-only JVM flags above | One session login, then a personal access token |
+| Project | Works | REST (`gh-kanban-template`) |
+| Custom fields | Works | REST |
+| Statuses | Works. Data Center has no REST endpoint for this | Admin form (`AddStatus`) |
+| Workflow with the six transitions | Works. No REST endpoint for this either | Admin form that imports workflow XML (`ImportWorkflowFromXml`). The XML lives in `jira/workflow/`, so the README points at a readable file |
+| Workflow scheme | Works | Created over REST; attached to the project with the 2-step admin form |
+| Webhooks | Works. Delivered to a listener stub on the Docker network within about 3 seconds, with the status change (from and to) in the payload | REST at `/rest/jira-webhook/1.0/webhooks`. The older `/rest/webhooks/1.0/webhook` path returns 404 on Jira 11 |
+| Automation rule (Begin Generation) | Works, with three caveats (below) | REST import at `/rest/cb-automation/latest/project/GLOBAL/rule/import`, then enabled with a PUT to `…/rule/{id}` |
+
+**Automation caveats found in the spike:**
+
+- Imported rules start **disabled** and must be enabled with a second call.
+- Statuses in the rule must be matched **by ID**. Matching by name was accepted but never fired.
+- The rule runs from an asynchronous queue. Start Test Planning → Generating took **32–33 seconds** every time. See the open question on Begin Generation latency.
+
+**Not verified:** what Jira does when the license actually expires (read-only mode, or whether REST writes and webhooks stop). The only Jira key lasts 3 hours, and the 60-second keys are app licenses, not Jira licenses. Mitigation: the listener checks the license expiry through REST, warns 15 minutes before it, and `make restart-jira` restarts Jira for a fresh 3 hours.
+
+### Repository layout
+
+The README explains this layout and points straight to where the Jira triggers and the agent code live.
+
+```
+README.md                  how to run the demo; where triggers and agent code live
+Makefile                   make demo / story / down / reset / drill-*
+docker-compose.yml
+.env.example               ANTHROPIC_API_KEY (required), COOLHAND_API_KEY (optional)
+
+jira/                      everything that lives in Jira: the triggers
+  workflow/                statuses, transitions, screens (Begin Generation, Pass Review, …)
+  automation/              the Jira Automation rule: Ready for Test Planning → Generating
+  webhooks/                which events call the listener, and its URL
+  fields/                  custom field definitions
+  bootstrap/               first-start setup scripts that apply all of the above
+  seed/                    the sample story
+
+generator/                 the generator's source material: what Coolhand PRs change
+  templates/
+    test-plan.md           test plan template
+    test-actors.md         test user (actor) templates
+  compliance/              telemedicine compliance rules
+  criteria/                critic checklist and severities
+  examples/                example plans
+  memory/                  generator memory
+
+app/                       Python services
+  listener/                webhook endpoint, poller, claims
+  agent/                   generate, revise, self-check loop, critic
+  jira_client/             all Jira reads and writes
+  coolhand/                SDK wiring, feedback and outcome reporting
+  db/                      coordination database schema and migrations
+
+stories/                   example stories for `make story`
+drills/                    scripted failure drills
+tests/
+```
+
+**The README must cover:**
+
+- prerequisites, and the one command to run
+- what to click: open the sample story, use Start Test Planning, watch it move through Generating to In Review, then use Pass Review or Fail Review
+- where the Jira triggers are defined (`jira/workflow/`, `jira/automation/`, `jira/webhooks/`) and where they are handled in code (`app/listener/`)
+- where the generating agent lives (`app/agent/`) and the templates it fills (`generator/templates/`)
+- how to write and submit a new story
+- how to connect Coolhand, which is optional
+- the 3-hour license limit and how to restart
+
+## Build stages
+
+Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
+
+1. **Jira bootstrap.** The spike is done (see Bootstrap spike results). This stage turns its throwaway scripts into the real, idempotent bootstrap in `jira/bootstrap/`, with the workflow XML, Automation rule and webhook definitions as readable files in `jira/`.
+2. **Compose skeleton.** All containers, `make demo`, the sample story in Backlog, and the coordination database schema.
+3. **Demo content and seed stories.** Write the templates, compliance rules, criteria, example plans and memory seed notes (see Demo content). Write 10 to 15 fictional stories in `stories/`, with no PHI or PII: some with acceptance criteria and some without, some touching compliance areas (consent, provider licensing by state, data handling) and some not. That variety exercises scoping and the missing-acceptance-criteria flag. Only the one sample story is loaded by default; the rest are added with `make story`.
+4. **Happy path.** Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. One listener copy first.
+5. **Revision loop.** Fail Review with comments, revise runs, version 2 and later, and the announcement comment that maps comments to changes.
+6. **Redundancy.** Both listener copies behind the load balancer.
+7. **Failure drills.** Scripted and repeatable, one `make drill-<name>` per recovery path:
+   - Duplicate webhook delivery, including copies sent to different listener copies: one run only.
+   - Kill a run mid-flight: the claim expires, the next pickup records an expired-claim failure, and a new run takes over.
+   - Late finisher (a run artificially slowed past the expiry): output discarded, timeout comment, ops email, failure recorded.
+   - More than 3 failures in a status window: no further runs, and the ticket appears in the TechOps alert.
+   - Webhooks disabled: the poller alone picks up tickets, with a lowered state age.
+   - Coordination database stopped: no runs start, tickets wait, and the poller recovers them once the database is back.
+   - Fail Review with no comments, or a ticket moved to Revising by hand: request-for-feedback comment, no new version.
+   - Self-check cap reached (a story built to trigger a blocker): plan posted with an Unresolved critic blockers section.
+8. **Coolhand.** Instrument the runs, report feedback and outcomes, and run enough reviews for patterns to emerge. Seed reviews with a recurring piece of feedback (the same kind of gap flagged on several tickets) so there is a pattern for Coolhand to find within the demo's timeframe.
+9. **README and dry run.** Write the README, then follow it on a clean machine from a fresh clone, run the full demo script end to end, and check the success criteria.
+
+## Success criteria
+
+This is a demo of Jira-triggered automation, so success means it is easy to run, and the triggering and recovery behave correctly and visibly. Plan quality and the improvement loop are supporting evidence. Every metric can be computed from the coordination database (`claims`, `failed_attempts`, `plan_versions`) and Jira status history. No separate analytics system is needed.
+
+**Runs from a fresh clone (must pass).**
+
+| Metric | Target |
+| --- | --- |
+| Steps from fresh clone to a running demo | Set two keys in `.env`, then one command; no manual Jira setup |
+| Sample story present on first start | In Backlog, not yet in test planning |
+| README alone is enough | Someone new to the repo can run the demo and find the triggers, agent code and templates without help |
+
+**Triggering and recovery (must pass).** These are the core of the demo.
+
+| Metric | Target | Source |
+| --- | --- | --- |
+| Tickets entering Generating or Revising that get a run | 100%, none stranded | Jira status history vs. `claims` |
+| Time from status change to run start, via webhook | p95 under 30 seconds | Jira status history vs. `claims.claimed_at` |
+| Time to pickup with webhooks off (poller only) | Within state age plus one poll interval | Same |
+| Duplicate concurrent runs on one ticket | 0 | `claims` history |
+| Runs finishing within the time budget | p95 under 10 minutes | `claims` (claimed to released) |
+| Every failure drill (see Build stages) produces the documented behavior | All pass | `make drill-*` results |
+
+**Plan quality (tracked and reported, not pass/fail).** These show whether the plans are useful. With a small demo dataset they are directional, not statistically meaningful.
+
+| Metric | What it shows | Source |
+| --- | --- | --- |
+| First-pass review rate | Share of tickets whose version 1 gets Pass Review | `plan_versions` |
+| Review rounds to pass | Average number of versions before Pass Review | `plan_versions` |
+| Plans posted with unresolved blockers | How often the self-check loop hits its cap | `critic_blockers_unresolved` field |
+| Tickets flagged for missing acceptance criteria | How often input is thin | Agent flag comments |
+| Comparison with hand-written plans | Whether generated plans hold up against the hand-written example plans in `generator/examples/` (see Demo content) | Reviewer judgment on a sample |
+
+**Improvement loop (demonstrated at least once).** Coolhand receives traces, feedback and outcomes for every run and review, and at least one Coolhand PR against `generator/` is reviewed and merged. Measuring the PR's effect on pass rates would need more volume than a demo has, so the demo shows the loop working end to end rather than claiming an improvement.
+
+## Open questions
+
+- **Begin Generation latency (decision needed).** The Jira Automation rule adds about 30 seconds between Start Test Planning and Generating. Options: keep the Automation rule and accept the wait (it shows a native Jira trigger, and the demo script can explain the pause), or have the listener make the Ready for Test Planning → Generating move itself when the webhook arrives (about 3 seconds, one less Jira feature to configure). The success metric is measured from entering Generating, so it isn't affected either way.
+- **License expiry behavior.** What Jira does when the 3-hour license runs out was not verified (see Bootstrap spike results). The warning and `make restart-jira` cover it in practice.
+- **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
+- **Required comment on Fail Review.** Check whether Jira Data Center can natively require a comment on a transition screen, or whether it needs a Jira Automation rule or a Marketplace app. The revise run's no-feedback fallback covers us either way.
+- **Coolhand.** See the open questions under Improvement layer.
+- **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
+
+## Demo content
+
+Everything the agent works from is dummy content written for this repository. No client templates, skills library or existing agents are needed. The repository's own `generator/` directory (source material) and `app/agent/` (agent code) are the sample agent areas the README points to.
+
+**Content to create:**
+
+- **Test plan template** (`generator/templates/test-plan.md`): a concise, best-practices template for testing telemedicine software, with the five sections above and a short line of guidance under each.
+- **Test actor templates** (`generator/templates/test-actors.md`): concise best practices for test users in telemedicine, covering patients, providers and ops personnel, with the attributes listed under Test actors and data and the fake-data conventions below.
+- **Compliance rules** (`generator/compliance/`): a short, simplified set of telemedicine rules covering consent, provider licensing by state, e-prescribing and data handling. They are clearly labeled as illustrative and not legal guidance.
+- **Critic criteria** (`generator/criteria/`): the critic checklist and severities from this plan.
+- **Example plans** (`generator/examples/`): one or two hand-written plans that show what good looks like. These double as the baseline for the hand-written comparison in Success criteria.
+- **Generator memory** (`generator/memory/`): starts with a few seed notes, so Coolhand has something to propose changes to (see the open question under Improvement layer).
+- **Stories** (`jira/seed/` and `stories/`): the one sample story loaded on first start, plus the 10 to 15 seed stories from Build stages.
+
+**Fake-data conventions.** Every template, example and story follows these, so nothing looks like real personal data:
+
+- Names are obviously fictional (for example "Test Patient Alpha", "Dr. Test Provider One").
+- Emails use the reserved `example.com` domain, and phone numbers use the fictional 555-0100 to 555-0199 range.
+- Identifiers such as member IDs, license numbers and NPIs carry a `TEST-` prefix and are never shaped like real numbers.
+- Dates of birth and visit dates are synthetic, and medical history uses generic flags (for example "chronic condition: yes") instead of real diagnoses tied to a person.

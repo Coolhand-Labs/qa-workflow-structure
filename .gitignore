@@ -1,0 +1,34 @@
+# Secrets and local config (copy .env.example to .env)
+.env
+.env.*
+!.env.example
+
+# Atlassian timebomb license key, fetched at bootstrap; never commit it
+*.license
+jira/bootstrap/.cache/
+
+# Docker Compose local overrides
+docker-compose.override.yml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs and run output
+*.log
+logs/
+drills/output/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
