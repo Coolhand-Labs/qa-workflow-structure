@@ -1,1 +1,73 @@
-# qa-workflow-structure
+# QA test plan generation from Jira
+
+A self-contained demo of using Jira to generate test plans automatically and reliably. Moving a QA user story into test planning starts an agent that writes a test plan. A reviewer passes or fails the plan in Jira, and a failed review starts a revision based on the reviewer's comments.
+
+The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
+
+> **Status: Build stage 1 of 9 (Jira bootstrap).** `make demo` starts and configures Jira and creates the sample story. The listener and agent come in later stages, so moving a story into test planning doesn't generate a plan yet.
+
+## Run it
+
+You need Docker with at least 8 GB of memory available to it.
+
+```sh
+cp .env.example .env     # then set ANTHROPIC_API_KEY
+make demo
+```
+
+The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the Jira URL and the sample story:
+
+- Jira: <http://localhost:8080>
+- Logins: `admin`, `reviewer` and `qa-agent`, with the passwords in `.env` (local demo defaults)
+- Sample story: `QA-1`, in **Backlog**. Use **Start Test Planning** on it to start test planning.
+
+Other commands:
+
+| Command | What it does |
+| --- | --- |
+| `make demo` | Start everything and configure Jira. Safe to run again. |
+| `make bootstrap` | Re-run the Jira configuration only |
+| `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
+| `make down` | Stop everything and keep the data |
+| `make reset` | Stop everything and delete all data, back to a fresh first start |
+| `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. |
+
+## Where things live
+
+### The Jira triggers
+
+| What | Where |
+| --- | --- |
+| The workflow: 4 statuses between Backlog and Ready for Development, 6 transitions, and who can use Pass Review and Fail Review | [`jira/workflow/qa-test-planning.xml`](jira/workflow/qa-test-planning.xml) |
+| The statuses | [`jira/workflow/statuses.json`](jira/workflow/statuses.json) |
+| The webhook that calls the listener on every change in the QA project, signed with a shared secret | [`jira/webhooks/webhooks.json`](jira/webhooks/webhooks.json) |
+| Custom fields the agent writes, such as `test_plan_version` | [`jira/fields/fields.json`](jira/fields/fields.json) |
+| The sample story | [`jira/seed/sample-story.md`](jira/seed/sample-story.md) |
+| The script that applies all of the above to a fresh Jira | [`jira/bootstrap/bootstrap.py`](jira/bootstrap/bootstrap.py) |
+
+The webhooks are handled in `app/listener/` and the generating agent lives in `app/agent/`, starting in stages 2 and 4.
+
+### The workflow
+
+```
+Backlog ──Start Test Planning──▶ Ready for Test Planning ──Begin Generation──▶ Generating
+                                                                                  │
+                                                                         Submit for Review
+                                                                                  ▼
+Ready for Development ◀──Pass Review── In Review ◀──Resubmit for Review── Revising
+                                           │                                 ▲
+                                           └──────────Fail Review────────────┘
+```
+
+People use Start Test Planning, Pass Review and Fail Review. Only members of the **Reviewers** project role (`reviewer` and `admin`) can use Pass Review and Fail Review, and Fail Review asks for a comment saying what to change. The listener and agent make the other three moves.
+
+## About the local Jira
+
+- **Jira Software Data Center 11.3**, from Atlassian's official Docker image. Atlassian stopped selling new Data Center licenses in March 2026, so the demo uses Atlassian's published **developer ("timebomb") license**.
+- **The license lasts 3 hours from each Jira start.** Run `make restart-jira` for a fresh 3 hours. Bootstrap prints the current expiry time.
+- **The license key is not in this repository.** Its text says not to distribute it, so bootstrap fetches it from [Atlassian's developer page](https://developer.atlassian.com/platform/marketplace/timebomb-licenses-for-testing-server-apps/) on first start. If that fails, copy the "10 user Jira Software Data Center license, expires in 3 hours" key into `JIRA_LICENSE_KEY` in `.env`.
+- **Demo-only security settings.** `docker-compose.yml` starts Jira with two JVM flags: one turns off Jira 11's enforced two-step verification for password logins, and one turns off admin password re-prompts. Bootstrap needs them to configure Jira without a browser. **Never use these settings outside a local demo.** After setup, the listener uses a personal access token for the `qa-agent` account.
+- **Generated secrets** (the agent's token, the webhook secret and the cached license key) are written to `.state/`, which git ignores. `make reset` deletes them.
+- **Changing the workflow:** bootstrap only imports the workflow if it doesn't exist yet, because Jira can't replace an active workflow in place. After editing `jira/workflow/qa-test-planning.xml`, run `make reset`.
+
+All names and data in this demo are fictional. Never put real patient or personal data in it.

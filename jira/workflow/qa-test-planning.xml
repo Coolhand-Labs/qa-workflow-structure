@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE workflow PUBLIC "-//OpenSymphony Group//DTD OSWorkflow 2.8//EN" "http://www.opensymphony.com/osworkflow/workflow_2_8.dtd">
+<!--
+  QA test planning workflow: four statuses between Backlog and Ready for
+  Development, and six transitions.
+
+  This is a template. Bootstrap (jira/bootstrap/bootstrap.py) replaces
+  {{status:...}}, {{role:...}} and {{screen:...}} with this Jira instance's IDs, then
+  imports it through Jira's "Import workflow from XML" admin page, because
+  Jira Data Center has no REST endpoint for creating workflows.
+
+  Every transition runs Jira's standard post-functions (update status,
+  add comment, change history, reindex, fire event). Jira fires the
+  webhook on the resulting issue update; the listener does the rest.
+-->
+<workflow>
+  <meta name="jira.description">QA test planning: stories move from Backlog through generation and review to Ready for Development.</meta>
+
+  <initial-actions>
+    <action id="1" name="Create">
+      <meta name="jira.i18n.title">common.forms.create</meta>
+      <validators>
+        <validator name="" type="class">
+          <arg name="class.name">com.atlassian.jira.workflow.validator.PermissionValidator</arg>
+          <arg name="permission">Create Issue</arg>
+        </validator>
+      </validators>
+      <results>
+        <unconditional-result old-status="null" status="open" step="1">
+          <post-functions>
+            <function type="class"><arg name="class.name">com.atlassian.jira.workflow.function.issue.IssueCreateFunction</arg></function>
+            <function type="class"><arg name="class.name">com.atlassian.jira.workflow.function.issue.IssueReindexFunction</arg></function>
+            <function type="class"><arg name="class.name">com.atlassian.jira.workflow.function.event.FireIssueEventFunction</arg><arg name="eventTypeId">1</arg></function>
+          </post-functions>
+        </unconditional-result>
+      </results>
+    </action>
+  </initial-actions>
+
+  <steps>
+    <step id="1" name="Backlog">
+      <meta name="jira.status.id">{{status:Backlog}}</meta>
+      <actions>
+        <action id="11" name="Start Test Planning">
+          <meta name="jira.description">Manual: the story is refined and ready for a test plan.</meta>
+          <results>
+            <unconditional-result old-status="null" status="null" step="2">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+      </actions>
+    </step>
+
+    <step id="2" name="Ready for Test Planning">
+      <meta name="jira.status.id">{{status:Ready for Test Planning}}</meta>
+      <actions>
+        <action id="21" name="Begin Generation">
+          <meta name="jira.description">Automatic: the listener runs this after claiming the ticket.</meta>
+          <results>
+            <unconditional-result old-status="null" status="null" step="3">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+      </actions>
+    </step>
+
+    <step id="3" name="Generating">
+      <meta name="jira.status.id">{{status:Generating}}</meta>
+      <actions>
+        <action id="31" name="Submit for Review">
+          <meta name="jira.description">Automatic: the agent runs this after posting plan version 1.</meta>
+          <results>
+            <unconditional-result old-status="null" status="null" step="4">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+      </actions>
+    </step>
+
+    <step id="4" name="In Review">
+      <meta name="jira.status.id">{{status:In Review}}</meta>
+      <actions>
+        <action id="41" name="Pass Review">
+          <meta name="jira.description">Manual: the reviewer approves the test plan.</meta>
+          <restrict-to>
+            <conditions>
+              <condition type="class">
+                <arg name="class.name">com.atlassian.jira.workflow.condition.InProjectRoleCondition</arg>
+                <arg name="jira.projectrole.id">{{role:Reviewers}}</arg>
+              </condition>
+            </conditions>
+          </restrict-to>
+          <results>
+            <unconditional-result old-status="null" status="null" step="6">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+        <action id="51" name="Fail Review" view="fieldscreen">
+          <meta name="jira.description">Manual: the reviewer rejects the test plan and explains why in a comment.</meta>
+          <!-- A transition screen is what gives Fail Review a comment box. Without
+               one, Jira drops any comment sent with the transition. -->
+          <meta name="jira.fieldscreen.id">{{screen:QA: Fail Review Screen}}</meta>
+          <restrict-to>
+            <conditions>
+              <condition type="class">
+                <arg name="class.name">com.atlassian.jira.workflow.condition.InProjectRoleCondition</arg>
+                <arg name="jira.projectrole.id">{{role:Reviewers}}</arg>
+              </condition>
+            </conditions>
+          </restrict-to>
+          <results>
+            <unconditional-result old-status="null" status="null" step="5">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+      </actions>
+    </step>
+
+    <step id="5" name="Revising">
+      <meta name="jira.status.id">{{status:Revising}}</meta>
+      <actions>
+        <action id="61" name="Resubmit for Review">
+          <meta name="jira.description">Automatic: the agent runs this after posting a revised plan version.</meta>
+          <results>
+            <unconditional-result old-status="null" status="null" step="4">
+              <post-functions>{{standard-post-functions}}</post-functions>
+            </unconditional-result>
+          </results>
+        </action>
+      </actions>
+    </step>
+
+    <step id="6" name="Ready for Development">
+      <meta name="jira.status.id">{{status:Ready for Development}}</meta>
+    </step>
+  </steps>
+</workflow>

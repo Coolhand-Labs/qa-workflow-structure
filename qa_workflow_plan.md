@@ -56,7 +56,7 @@ Each row is one transition: the statuses it connects, what fires it, any conditi
 | Begin Generation | Ready for Test Planning → Generating | Auto, made by the listener right after claiming the ticket | The listener holds the claim | The listener starts a generate run under the same claim. The webhook for entering Generating arrives too, but the live claim means it is ignored |
 | Submit for Review | Generating → In Review | Auto, made by the agent when it posts the plan | Plan version 1 attached | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
 | Pass Review | In Review → Ready for Development | Manual, reviewer approves | Reviewer role | Webhook to the listener, which records the pass in `plan_versions` and reports it to Coolhand |
-| Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role; a comment is required on the transition screen | Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
+| Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role. A transition screen asks for a comment (Jira drops comments on transitions without a screen) | Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
 | Resubmit for Review | Revising → In Review | Auto, made by the agent when it posts the revised plan (or, with no feedback, after asking the reviewer for comments) | A new plan version attached, or a request-for-feedback comment posted | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
 
 ## Plan storage and versions
@@ -250,7 +250,7 @@ Belt and suspenders: webhooks give speed, polling guarantees no ticket is strand
 
 **Atomic claim.** Claiming is a single conditional statement against a `claims` table (one row per ticket: `ticket_id` unique, `run_id`, `claimed_at`, `expires_at`, `released_at`). The statement inserts a row for the ticket, or takes over the existing row only if that claim was released or has expired, and returns whether this server won. Postgres guarantees that only one of any number of concurrent attempts succeeds, whether they come from duplicate webhooks, multiple servers, or a webhook and the poller at the same time. A server that loses the claim does nothing.
 
-**Verified webhooks.** Any listener reachable from outside the Docker network (for example, behind a tunnel for Jira Cloud) must verify each webhook's signature before acting on it. Jira signs webhooks with a shared secret (an HMAC in the `X-Hub-Signature` header), and the listener rejects any request whose signature doesn't match. Without this, anyone who finds the URL could send fake status changes. The listener ignores the webhook body's claims about status anyway and re-reads the ticket from Jira before acting, so even a valid but stale webhook can't trigger the wrong work. In the self-contained demo the listener isn't reachable from outside, but it verifies signatures there too, so the same code path is tested. Atlassian's Data Center docs describe webhook secrets, but the spike didn't set one, so Build stage 1 confirms that the Jira 11 webhook API accepts a secret and signs deliveries.
+**Verified webhooks.** Any listener reachable from outside the Docker network (for example, behind a tunnel for Jira Cloud) must verify each webhook's signature before acting on it. Jira signs webhooks with a shared secret (an HMAC in the `X-Hub-Signature` header), and the listener rejects any request whose signature doesn't match. Without this, anyone who finds the URL could send fake status changes. The listener ignores the webhook body's claims about status anyway and re-reads the ticket from Jira before acting, so even a valid but stale webhook can't trigger the wrong work. In the self-contained demo the listener isn't reachable from outside, but it verifies signatures there too, so the same code path is tested. Build stage 1 confirmed that Jira 11 signs deliveries when the webhook's `configuration.SECRET` is set (a top-level `secret` field is silently ignored); the signature is `sha256=<hex>` in `X-Hub-Signature`.
 
 **Mirrored to Jira for visibility.** After winning a claim, the run writes its run ID and start time to Jira custom fields, and the finish time when it releases. These fields are for people looking at the ticket. Postgres is the only source of truth for who holds a claim.
 
@@ -350,18 +350,24 @@ A throwaway spike, run outside the repository, proved that every piece of Jira s
 | Setup step | Result | How |
 | --- | --- | --- |
 | Start Jira | Works. About 1 minute to first run on a cold start, about 1 minute per restart, and another minute before the admin APIs stop returning 503 | Official image; database settings through `ATL_JDBC_*` variables |
-| Setup wizard (app properties, license, admin, mail) | Works with no browser | Plain HTTP form posts, 4 steps. The image has no variables for the license or admin account, so the wizard can't be skipped any other way |
+| Setup wizard (app properties, license, admin, mail) | Works with no browser | Plain HTTP form posts, 4 steps. The image has no variables for the license or admin account, so the wizard can't be skipped any other way. It must start by loading `/`, which goes through Jira's database step and loads Jira's default data; jumping straight to the first form leaves Jira without users or a dashboard |
 | Timebomb license | Accepted and valid. Expiry was 3 hours after each restart | Wizard license step; checked through the license REST endpoint |
 | API authentication | Works after the two demo-only JVM flags above | One session login, then a personal access token |
 | Project | Works | REST (`gh-kanban-template`) |
-| Custom fields | Works | REST |
+| Custom fields | Works | REST. A field must also be on the project's screens before the REST API will set it; bootstrap adds it (screens listed with `GET /rest/api/2/screens`, no paging parameters) |
 | Statuses | Works. Data Center has no REST endpoint for this | Admin form (`AddStatus`) |
 | Workflow with the six transitions | Works. No REST endpoint for this either | Admin form that imports workflow XML (`ImportWorkflowFromXml`). The XML lives in `jira/workflow/`, so the README points at a readable file |
 | Workflow scheme | Works | Created over REST; attached to the project with the 2-step admin form |
-| Webhooks | Works. Delivered to a listener stub on the Docker network within about 3 seconds, with the status change (from and to) in the payload | REST at `/rest/jira-webhook/1.0/webhooks`. The older `/rest/webhooks/1.0/webhook` path returns 404 on Jira 11 |
+| Webhooks | Works. Delivered to a listener stub on the Docker network within about 3 seconds, with the status change (from and to) in the payload, and signed | REST at `/rest/jira-webhook/1.0/webhooks`, with the secret in `configuration.SECRET`. The older `/rest/webhooks/1.0/webhook` path returns 404 on Jira 11 |
+| Fail Review comment screen | Works. Needed because Jira drops a comment sent with a transition that has no screen, and the UI shows no comment box | Admin form (`AddFieldScreen`), then the workflow XML points Fail Review at it |
+| Reviewers role condition | Works. The agent can't use Pass Review or Fail Review; the reviewer can | `InProjectRoleCondition` in the workflow XML; role created and filled over REST |
 | Automation rule | Works, but **not used** (see below) | REST import at `/rest/cb-automation/latest/project/GLOBAL/rule/import`, then enabled with a PUT to `…/rule/{id}` |
 
 **Why the demo doesn't use Jira Automation.** The spike tested an Automation rule for Begin Generation. It worked, but imported rules start disabled and need a second call, statuses must be matched by ID (matching by name was accepted but never fired), and the rule ran from an asynchronous queue that took 32–33 seconds every time. The listener makes the same move in about 3 seconds, with nothing extra to configure in Jira.
+
+**Webhooks are not retried, and Jira backs off from a failing listener.** When the listener is unreachable, Jira Data Center logs the failed delivery and drops it; it does not retry. After five failures in a row it also skips the webhook entirely for about 10 seconds ("Webhook failed too many times. Skipping this webhook for the next 9986ms"), so events during that window are lost too. This confirms that the poller is required, not optional: any listener restart or outage loses webhooks, and the poller is what picks those tickets up. It also means `make demo` must start the listener before anything changes tickets.
+
+**Other things stage 1 ran into:** finishing the wizard restarts parts of Jira and drops existing sessions, so bootstrap logs in again afterwards; the license endpoint returns 406 unless the `Accept` header allows its own media type; and Jira can't replace an active workflow in place, so a changed workflow template needs `make reset`.
 
 **Not verified:** what Jira does when the license actually expires (read-only mode, or whether REST writes and webhooks stop). The only Jira key lasts 3 hours, and the 60-second keys are app licenses, not Jira licenses. Mitigation: the listener checks the license expiry through REST, warns 15 minutes before it, and `make restart-jira` restarts Jira for a fresh 3 hours.
 
@@ -419,7 +425,7 @@ tests/
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
 
-1. **Jira bootstrap.** The spike is done (see Bootstrap spike results). This stage turns its throwaway scripts into the real, idempotent bootstrap in `jira/bootstrap/`, with the workflow XML and webhook definitions as readable files in `jira/`.
+1. **Jira bootstrap.** Done. `jira/bootstrap/bootstrap.py` configures a fresh Jira in one pass and changes nothing when run again, with the workflow XML, statuses, fields, webhook and sample story as readable files in `jira/`. Its smoke test walks a story through every transition as the right users and checks the comment, the role condition and that every webhook arrives signed.
 2. **Compose skeleton.** All containers, `make demo`, the sample story in Backlog, and the coordination database schema.
 3. **Demo content and seed stories.** Write the templates, compliance rules, criteria, example plans and memory seed notes (see Demo content). Write 10 to 15 fictional stories in `stories/`, with no PHI or PII: some with acceptance criteria and some without, some touching compliance areas (consent, provider licensing by state, data handling) and some not. That variety exercises scoping and the missing-acceptance-criteria flag. Only the one sample story is loaded by default; the rest are added with `make story`.
 4. **Happy path.** Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. One listener copy first.
@@ -477,7 +483,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **License expiry behavior.** What Jira does when the 3-hour license runs out was not verified (see Bootstrap spike results). The warning and `make restart-jira` cover it in practice.
 - **Jira Cloud Free-plan validators.** A third-party source says the Free plan doesn't allow workflow conditions or validators. This is unconfirmed. If it's true, the comment-required validator on Fail Review won't work on Free. The no-feedback fallback in Feedback source covers it either way.
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
-- **Required comment on Fail Review.** Check whether Jira Data Center can natively require a comment on a transition screen, or whether it needs a Marketplace app. The revise run's no-feedback fallback covers us either way.
+- **Required comment on Fail Review.** Fail Review now has a comment screen, but the comment is optional. Whether Jira Data Center can natively *require* it, or needs a Marketplace app, is still unchecked. The revise run's no-feedback fallback covers us either way.
 - **Coolhand.** See the open questions under Improvement layer.
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 

@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-## Current phase: planning only
+## Current phase: implementation
 
-We are refining `qa_workflow_plan.md`. Only research and edit the plan and context files (this file, `README.md`). Do not write code, scaffolding, Docker or Jira config until Keith says the plan is approved and implementation can start. When that happens, update this section.
+The plan was approved on Oct 21, 2026. Build in the order of "Build stages" in `qa_workflow_plan.md`, one stage at a time; each stage must work before the next starts. When implementation reveals that the plan is wrong or incomplete, update the plan in the same change rather than letting code and plan drift apart.
 
 ## What this project is
 

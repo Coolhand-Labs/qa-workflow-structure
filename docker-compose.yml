@@ -1,0 +1,64 @@
+# QA test planning demo. Start everything with `make demo`.
+name: qa-demo
+
+services:
+  jira-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: jira
+      POSTGRES_PASSWORD: ${JIRA_DB_PASSWORD:-jira-db-demo}
+      POSTGRES_DB: jiradb
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - jira-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jira -d jiradb"]
+      interval: 5s
+      retries: 20
+
+  jira:
+    image: atlassian/jira-software:11.3
+    depends_on:
+      jira-db:
+        condition: service_healthy
+    ports:
+      - "${JIRA_PORT:-8080}:8080"
+    environment:
+      ATL_JDBC_URL: jdbc:postgresql://jira-db:5432/jiradb
+      ATL_JDBC_USER: jira
+      ATL_JDBC_PASSWORD: ${JIRA_DB_PASSWORD:-jira-db-demo}
+      ATL_DB_DRIVER: org.postgresql.Driver
+      ATL_DB_TYPE: postgres72
+      JVM_MINIMUM_MEMORY: 1024m
+      JVM_MAXIMUM_MEMORY: 2048m
+      # Demo-only: let bootstrap log in with a password (Jira 11 otherwise
+      # enforces two-step verification) and skip admin password re-prompts.
+      # Never use these settings outside a local demo.
+      JVM_SUPPORT_RECOMMENDED_ARGS: "-Datlassian.authentication.legacy.mode=true -Djira.websudo.is.disabled=true"
+    volumes:
+      - jira-data:/var/atlassian/application-data/jira
+
+  # One-shot: configures Jira, then exits. `make demo` runs it.
+  bootstrap:
+    image: python:3.12-slim
+    profiles: ["tools"]
+    depends_on:
+      - jira
+    working_dir: /repo
+    environment:
+      JIRA_URL: http://jira:8080
+      JIRA_BASE_URL: http://localhost:${JIRA_PORT:-8080}
+      LISTENER_WEBHOOK_URL: http://listener:8000/jira/webhook
+      JIRA_ADMIN_PASSWORD: ${JIRA_ADMIN_PASSWORD:-admin-demo}
+      JIRA_AGENT_PASSWORD: ${JIRA_AGENT_PASSWORD:-agent-demo}
+      JIRA_REVIEWER_PASSWORD: ${JIRA_REVIEWER_PASSWORD:-reviewer-demo}
+      JIRA_LICENSE_KEY: ${JIRA_LICENSE_KEY:-}
+      STATE_DIR: /repo/.state
+    volumes:
+      - ./jira:/repo/jira:ro
+      - ./.state:/repo/.state
+    command: ["python", "-u", "/repo/jira/bootstrap/bootstrap.py"]
+
+volumes:
+  jira-db-data:
+  jira-data:
