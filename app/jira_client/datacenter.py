@@ -11,7 +11,7 @@ import urllib.request
 import uuid
 from datetime import datetime
 
-from app.jira_client import Comment, Ticket
+from app.jira_client import Comment, StatusChange, Ticket
 
 
 class JiraError(Exception):
@@ -71,20 +71,36 @@ class DataCenterJira:
                       description=fields.get("description") or "", status=fields["status"]["name"],
                       labels=fields.get("labels") or [])
 
-    def status_entered_at(self, key_or_id: str) -> datetime:
-        """When the ticket entered its current status, from the status history.
+    def status_history(self, key_or_id: str) -> list[StatusChange]:
+        """Every status change, oldest first, starting with the ticket's creation.
 
         Read from Jira rather than tracked by the agent, so it stays correct
         when someone moves a ticket by hand.
         """
         issue = self._request("GET", f"/rest/api/2/issue/{key_or_id}?fields=status,created&expand=changelog")
-        current = issue["fields"]["status"]["name"]
-        entered = parse_jira_time(issue["fields"]["created"])
+        changes = [StatusChange(parse_jira_time(issue["fields"]["created"]), None, None)]
         for history in issue["changelog"]["histories"]:  # oldest first
             for item in history["items"]:
-                if item["field"] == "status" and item["toString"] == current:
-                    entered = parse_jira_time(history["created"])
-        return entered
+                if item["field"] == "status":
+                    changes.append(StatusChange(parse_jira_time(history["created"]), item["fromString"], item["toString"]))
+        # The first entry stands for "created in this status".
+        first_status = changes[1].from_status if len(changes) > 1 else issue["fields"]["status"]["name"]
+        changes[0] = StatusChange(changes[0].at, None, first_status)
+        return changes
+
+    def status_entered_at(self, key_or_id: str) -> datetime:
+        """When the ticket entered its current status (the start of its status window)."""
+        return self.status_history(key_or_id)[-1].at
+
+    def attachment(self, attachment_id: str) -> str:
+        meta = self._request("GET", f"/rest/api/2/attachment/{attachment_id}")
+        path = urllib.parse.urlsplit(meta["content"]).path
+        req = urllib.request.Request(self.base_url + path, headers={"Authorization": f"Bearer {self.token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read().decode()
+        except (urllib.error.URLError, TimeoutError) as err:
+            raise JiraError(f"GET attachment {attachment_id}: {err}") from err
 
     def comments(self, key_or_id: str) -> list[Comment]:
         data = self._request("GET", f"/rest/api/2/issue/{key_or_id}/comment?maxResults=1000")

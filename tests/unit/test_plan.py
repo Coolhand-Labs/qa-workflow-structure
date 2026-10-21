@@ -69,3 +69,11 @@ def test_assemble_uses_template_order_and_lists_blockers():
                                       "## 3. Test actors", "## 4. Test scenarios", "## 5. Teardown", "## Reviewer notes")]
     assert order == sorted(order)
     assert "pharmacist" in text and "S2 could be more specific" in text and "**Plan version:** 2" in text
+
+
+def test_parse_plan_inverts_assemble():
+    from app.agent.plan import parse_plan
+    blockers = [Finding("CR-3", "Blocker", "actors", "Not a DemoCare role.")]
+    minors = [Finding("CR-5", "Minor", "scenarios", "S2 is vague.")]
+    markdown = assemble("QA-9", "Cancel a visit", 2, "2026-10-21 12:00 UTC", dict(GOOD, reviewer_notes="None"), blockers, minors)
+    assert parse_plan(markdown) == GOOD

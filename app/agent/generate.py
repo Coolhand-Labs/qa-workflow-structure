@@ -4,7 +4,8 @@ Stages (see "Agent design" in the plan):
   1. Gather context: the story, its acceptance criteria, and the generator
      material in generator/ (templates, compliance rules, criteria,
      examples, memory).
-  2. Generate the sections in dependency order.
+  2. Generate the sections in dependency order, or in revise mode, revise
+     the current plan version from the review comments.
   3. Self-validate: deterministic structural checks, then a separate critic
      call. Blockers trigger a fix round that changes only flagged sections,
      bounded by an iteration cap and a time budget.
@@ -35,6 +36,28 @@ SECTIONS_SCHEMA = {
         "reviewer_notes": {"type": "string", "description": "Anything the reviewer should know, or 'None'."},
     },
     "required": ["scope", "scenarios", "preconditions", "actors", "teardown", "reviewer_notes"],
+    "additionalProperties": False,
+}
+
+REVISION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **SECTIONS_SCHEMA["properties"],
+        "responses": {
+            "type": "array",
+            "description": "One entry per review comment in this round.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "comment": {"type": "string", "description": "The comment's ID, e.g. R1."},
+                    "response": {"type": "string", "description": "What changed for it, or why nothing did. One or two sentences."},
+                },
+                "required": ["comment", "response"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": SECTIONS_SCHEMA["required"] + ["responses"],
     "additionalProperties": False,
 }
 
@@ -80,12 +103,22 @@ Report only real problems, each tied to one check and the section that needs to 
 
 
 @dataclass
+class Revision:
+    """Revise-mode input: the plan the reviewer read and what they said about it."""
+    sections: dict
+    version: int
+    comments: list            # this round's review comments: the changes to make
+    earlier_rounds: list = field(default_factory=list)   # feedback.Round objects, history only
+
+
+@dataclass
 class Result:
     sections: dict
     blockers: list[Finding] = field(default_factory=list)   # unresolved at the cap or time budget
     minors: list[Finding] = field(default_factory=list)
     iterations: int = 0
     missing_criteria: bool = False
+    responses: list[dict] = field(default_factory=list)     # revise mode: {"comment": "R1", "response": ...}
 
 
 def reference_material() -> str:
@@ -109,13 +142,45 @@ def plan_text(sections) -> str:
     return "\n\n".join(f'<section name="{name}">\n{sections[name]}\n</section>' for name in GENERATION_ORDER)
 
 
-def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time.monotonic) -> Result:
+def comment_ids(comments) -> list[str]:
+    return [f"R{n}" for n in range(1, len(comments) + 1)]
+
+
+def revision_task(task, revision: Revision) -> str:
+    lines = [task, "", f"You are revising plan version {revision.version}, which failed review. The current plan:", "",
+             plan_text(revision.sections), "",
+             "Review comments from this round. These are the changes to make:"]
+    for cid, c in zip(comment_ids(revision.comments), revision.comments):
+        lines.append(f'<comment id="{cid}" author="{c.author}">\n{c.body.strip()}\n</comment>')
+    if revision.earlier_rounds:
+        lines += ["", "Earlier review rounds, for history only. Don't undo a fix made for them; "
+                      "where an earlier comment conflicts with a newer one, the newer one wins."]
+        for n, round_ in enumerate(revision.earlier_rounds, 1):
+            for c in round_.comments:
+                lines.append(f'<earlier_comment round="{n}" author="{c.author}">\n{c.body.strip()}\n</earlier_comment>')
+            for c in round_.responses:
+                lines.append(f'<earlier_agent_reply round="{n}">\n{c.body.strip()}\n</earlier_agent_reply>')
+    lines += ["", "Change what the comments require and anything that must change with it, so the sections stay "
+                  "consistent. Return every other section exactly as it is. In responses, answer every comment "
+                  "by its ID: what you changed, or why you didn't (for example, if it conflicts with a compliance rule)."]
+    return "\n".join(lines)
+
+
+def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time.monotonic,
+                  revision: Revision | None = None) -> Result:
     started = clock()
     reference = reference_material()
     criteria = acceptance_criteria(ticket.description)
     task = story_task(ticket, criteria)
 
-    sections = model.complete(llm_module.Request("generate", GENERATOR_SYSTEM, reference, task, SECTIONS_SCHEMA))
+    responses = []
+    if revision is None:
+        sections = model.complete(llm_module.Request("generate", GENERATOR_SYSTEM, reference, task, SECTIONS_SCHEMA))
+    else:
+        answer = model.complete(llm_module.Request(
+            "revise", GENERATOR_SYSTEM, reference, revision_task(task, revision), REVISION_SCHEMA))
+        responses = answer.pop("responses")
+        sections = answer
     minors: list[Finding] = []
     for iteration in range(1, max_iterations + 1):
         blockers = structural_findings(sections, criteria)
@@ -128,12 +193,12 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
         log.info("self-check", extra={"fields": {"ticket": ticket.key, "iteration": iteration,
                                                  "blockers": len(blockers), "minors": len(minors)}})
         if not blockers:
-            return Result(sections, [], minors, iteration, not criteria)
+            return Result(sections, [], minors, iteration, not criteria, responses)
         out_of_time = clock() - started > time_budget_s
         if iteration == max_iterations or out_of_time:
             log.warning("self-check limit reached with blockers", extra={"fields": {
                 "ticket": ticket.key, "iteration": iteration, "out_of_time": out_of_time}})
-            return Result(sections, blockers, minors, iteration, not criteria)
+            return Result(sections, blockers, minors, iteration, not criteria, responses)
         sections = fix_round(model, reference, task, sections, blockers)
     raise AssertionError("unreachable")
 

@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 4 of 9 (happy path).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** and revisions come in stage 5, and the poller that recovers missed webhooks in stage 7.
+> **Status: Build stage 5 of 9 (revision loop).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. The poller that recovers missed webhooks comes in stage 7.
 
 ## Run it
 
@@ -36,6 +36,7 @@ Other commands:
 | `make test` | Unit tests, plus claim tests against the coordination database (20 concurrent claimers, exactly one winner) |
 | `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
 | `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Set `LLM_MODE=stub` to run it without the Claude API. |
+| `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
 
 ## Where things live
@@ -76,8 +77,9 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 | --- | --- |
 | Webhook endpoint: verifies the signature, re-reads the ticket from Jira, and decides what to do | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py), [`app/listener/dispatch.py`](app/listener/dispatch.py) |
 | The claim: one conditional SQL statement, so only one run per ticket on any number of listener copies | [`app/coord.py`](app/coord.py) |
-| One agent run: generate, check the claim is still held, attach, comment, set fields, Submit for Review | [`app/agent/run.py`](app/agent/run.py) |
-| Generating and self-checking the plan: dependency-ordered generation, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |
+| One agent run: generate or revise, check the claim is still held, attach, comment, set fields, Submit for Review or Resubmit for Review | [`app/agent/run.py`](app/agent/run.py) |
+| Which Jira comments count as review feedback (the latest In Review window, not written by the agent) | [`app/agent/feedback.py`](app/agent/feedback.py) |
+| Generating, revising and self-checking the plan: dependency-ordered generation, revision from review comments, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |
 | The model call (Claude Opus 5.5, or a stub for tests) | [`app/agent/llm.py`](app/agent/llm.py) |
 | Every Jira read and write | [`app/jira_client/`](app/jira_client/) |
 | Coordination database schema: claims, runs, failed attempts, plan versions | [`app/db/migrations/`](app/db/migrations/) |

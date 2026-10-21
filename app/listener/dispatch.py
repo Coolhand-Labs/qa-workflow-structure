@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from app import coord
-from app.agent.run import run_generate
+from app.agent.run import run_agent
 from app.jira_client import DataCenterJira
 
 log = logging.getLogger("listener.dispatch")
@@ -46,20 +46,27 @@ def handle_change(ctx: Context, ticket_ref: str, status_change, trigger="webhook
     ticket = ctx.jira.get_ticket(ticket_ref)
 
     if status_change == (IN_REVIEW, PASSED) and ticket.status == PASSED:
-        with ctx.connect() as conn:
-            version = coord.record_review(conn, ticket.id, "pass")
-        log.info("review passed", extra={"fields": {"ticket": ticket.key, "version": version}})
-        return "recorded pass"
+        return record_review(ctx, ticket, "pass")
+    if status_change == (IN_REVIEW, REVISING) and ticket.status == REVISING:
+        # Fail Review: record the outcome, then fall through to start the revise run.
+        record_review(ctx, ticket, "fail")
 
-    if ticket.status in (READY, GENERATING):
-        return start_generate(ctx, ticket, trigger)
-    if ticket.status == REVISING:
-        return "revising: handled in stage 5"   # Build stage 5: revise runs
+    if ticket.status in (READY, GENERATING, REVISING):
+        return start_run(ctx, ticket, trigger)
     return "nothing to do"
 
 
-def start_generate(ctx: Context, ticket, trigger) -> str:
+def record_review(ctx: Context, ticket, outcome: str) -> str:
+    with ctx.connect() as conn:
+        version = coord.record_review(conn, ticket.id, outcome)
+    log.info(f"review {outcome}", extra={"fields": {"ticket": ticket.key, "version": version}})
+    return f"recorded {outcome}"
+
+
+def start_run(ctx: Context, ticket, trigger) -> str:
+    """Claim the ticket and start a generate run (Ready, Generating) or a revise run (Revising)."""
     settings = ctx.settings
+    mode = "revise" if ticket.status == REVISING else "generate"
     with ctx.connect() as conn:
         entered = ctx.jira.status_entered_at(ticket.key)
         failures = coord.failures_since(conn, ticket.id, entered)
@@ -71,13 +78,13 @@ def start_generate(ctx: Context, ticket, trigger) -> str:
         claim = coord.claim(conn, ticket.id, ticket.key, run_id, settings.instance_id, settings.claim_expiry)
         if not claim.won:
             return "already claimed"
-        coord.start_run(conn, run_id, ticket.id, ticket.key, "generate", trigger, entered, settings.instance_id)
+        coord.start_run(conn, run_id, ticket.id, ticket.key, mode, trigger, entered, settings.instance_id)
 
-    log.info("claimed", extra={"fields": {"ticket": ticket.key, "run_id": str(run_id), "trigger": trigger,
+    log.info("claimed", extra={"fields": {"ticket": ticket.key, "run_id": str(run_id), "trigger": trigger, "mode": mode,
                                          "status": ticket.status, "took_over": str(claim.took_over_expired_run or "")}})
     if ticket.status == READY:
         # The listener makes this move itself (no Jira Automation): about 3 seconds.
         ctx.jira.transition(ticket.key, "Begin Generation")
         ticket = ctx.jira.get_ticket(ticket.key)
-    ctx.executor.submit(run_generate, ctx, ticket, run_id)
-    return "started generate run"
+    ctx.executor.submit(run_agent, ctx, ticket, run_id)
+    return f"started {mode} run"

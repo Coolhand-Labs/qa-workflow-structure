@@ -1,4 +1,4 @@
-.PHONY: demo down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy test
+.PHONY: demo down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise test
 
 COMPOSE := docker compose
 
@@ -54,6 +54,10 @@ smoke-stack:
 ## smoke-happy: story -> plan v1 -> In Review -> Pass Review, end to end (STORY_FILE=... to pick a story)
 smoke-happy:
 	python3 tests/smoke/happy_path.py
+
+## smoke-revise: Fail Review with comments -> v2, Fail Review with none -> asks, then Pass Review
+smoke-revise:
+	python3 tests/smoke/revision_path.py
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:

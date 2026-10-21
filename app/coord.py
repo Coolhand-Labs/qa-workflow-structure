@@ -102,12 +102,23 @@ def record_plan_version(conn, ticket_id, ticket_key, version, run_id, attachment
                     VALUES (%s, %s, %s, %s, %s)""", (ticket_id, ticket_key, version, run_id, attachment_id))
 
 
+def latest_plan_version(conn, ticket_id: str) -> tuple[int, str] | None:
+    """(version, attachment_id) of the newest plan posted for a ticket, or None."""
+    return conn.execute("""SELECT version, attachment_id FROM plan_versions WHERE ticket_id = %s
+                           ORDER BY version DESC LIMIT 1""", (ticket_id,)).fetchone()
+
+
 def record_review(conn, ticket_id: str, outcome: str) -> int | None:
-    """Record pass or fail on the latest plan version that has no outcome yet; returns its version."""
+    """Record pass or fail on the latest plan version; returns its version.
+
+    The latest review wins. A version can be reviewed more than once: Fail
+    Review with no comments leaves the same version in review, and the next
+    Pass Review or Fail Review replaces the outcome. A duplicate webhook just
+    writes the same outcome again.
+    """
     row = conn.execute("""UPDATE plan_versions SET review_outcome = %s, reviewed_at = now()
                           WHERE ticket_id = %s AND version = (
                               SELECT max(version) FROM plan_versions WHERE ticket_id = %s)
-                            AND review_outcome IS NULL
                           RETURNING version""", (outcome, ticket_id, ticket_id)).fetchone()
     return row[0] if row else None
 

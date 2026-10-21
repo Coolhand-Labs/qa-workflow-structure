@@ -66,7 +66,7 @@ Every plan the agent posts is a new, numbered version. Old versions are never ov
 - **Stored as Jira attachments.** Each version is a Markdown file attached to the ticket, named `test-plan-<TICKET>-v<N>.md` (for example `test-plan-QA-123-v2.md`). Jira attachments can't be edited in place, so the version history is kept for free, and the reviewer can open any version without leaving the ticket. Confluence would give nicer rendering, but it adds a second system to set up and permission, which this demo doesn't need.
 - **Current version field.** A Jira custom field, `test_plan_version`, holds the number of the latest version so the reviewer always knows which file to read.
 - **Announcement comment.** With each version the agent posts a short comment linking the attachment. For a revision, the comment lists each review comment and how the new version addresses it, or why it doesn't.
-- **Recorded in Postgres.** A `plan_versions` table (`ticket_id`, `version`, `run_id`, `attachment_id`, `created_at`, `review_outcome`) links each version to the run that produced it. This is how a review outcome and its comments, arriving hours later, get attached to the right Coolhand trace. `review_outcome` is filled in when the reviewer uses Pass Review or Fail Review.
+- **Recorded in Postgres.** A `plan_versions` table (`ticket_id`, `version`, `run_id`, `attachment_id`, `created_at`, `review_outcome`) links each version to the run that produced it. This is how a review outcome and its comments, arriving hours later, get attached to the right Coolhand trace. `review_outcome` is filled in when the reviewer uses Pass Review or Fail Review. The latest review wins: after a Fail Review with no comments the same version goes back to review, and the next outcome replaces the first. Stage 8 reports every review to Coolhand as it happens, so no history is lost.
 
 ## Feedback source
 
@@ -77,7 +77,7 @@ The revision feedback comes from the Jira comments left on the ticket during rev
 - it was created during the **latest In Review window**, between the ticket entering In Review (from the Jira status history) and the Fail Review transition, and
 - it was **not written by the agent**. The agent posts through a dedicated Jira service account, so its own comments (missing acceptance criteria flags, timeout notices, version announcements) are filtered out by author.
 
-Any human's comment in that window counts, not only the reviewer's, so a developer who weighs in during review is heard too.
+Any human's comment in that window counts, not only the reviewer's, so a developer who weighs in during review is heard too. A comment typed on the Fail Review screen is saved with the transition and can be timestamped a moment after it, so the window ends 10 seconds after Fail Review.
 
 **What a revise run receives.**
 
@@ -86,7 +86,7 @@ Any human's comment in that window counts, not only the reviewer's, so a develop
 - **Earlier rounds' comments and the agent's responses**, as history only. This stops a revision from undoing a fix made in an earlier round. If an old comment conflicts with a newer one, the newer one wins.
 - **The story, acceptance criteria and compliance rules**, as in a generate run.
 
-**No feedback.** Fail Review should require a comment: the transition screen asks for one. If a ticket still reaches Revising with no human comments in the window (for example, someone moved it by hand), the revise run doesn't guess. It posts a comment asking the reviewer what to change, creates no new version, and moves the ticket back to In Review. This doesn't count as a failed attempt.
+**No feedback.** Fail Review should require a comment: the transition screen asks for one. If a ticket still reaches Revising with no human comments in the window (for example, someone moved it by hand), the revise run doesn't guess. It posts a comment asking the reviewer what to change, creates no new version, and moves the ticket back to In Review. This doesn't count as a failed attempt. A ticket moved to Revising by hand before it ever had a plan gets a first plan, written as a generate run would, and then Resubmit for Review.
 
 **Sent to Coolhand.** The same set of comments is reported to Coolhand as human feedback on the plan version that was reviewed, together with the fail outcome.
 
@@ -369,7 +369,7 @@ A throwaway spike, run outside the repository, proved that every piece of Jira s
 
 **Other things stage 1 ran into:** finishing the wizard restarts parts of Jira and drops existing sessions, so bootstrap logs in again afterwards; the license endpoint returns 406 unless the `Accept` header allows its own media type; and Jira can't replace an active workflow in place, so a changed workflow template needs `make reset`.
 
-**Not verified:** what Jira does when the license actually expires (read-only mode, or whether REST writes and webhooks stop). The only Jira key lasts 3 hours, and the 60-second keys are app licenses, not Jira licenses. Mitigation: the listener checks the license expiry through REST, warns 15 minutes before it, and `make restart-jira` restarts Jira for a fresh 3 hours.
+**License expiry, seen in stage 4 (Oct 21, 2026):** when the 3 hours run out, Jira refuses to create issues (REST returns 403: "You will not be able to create new issues until you renew your license"). `make restart-jira` restarts Jira for a fresh 3 hours. Whether transitions, comments and webhooks also stop wasn't checked. Planned mitigation: the listener checks the license expiry through REST and warns 15 minutes before it.
 
 ### Repository layout
 
@@ -432,7 +432,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 2. **Compose skeleton.** Done. All containers, with the listener started before Jira; two listener copies behind nginx that verify signed webhooks and serve `/health`; the coordination schema applied on startup under an advisory lock. The schema adds a `runs` table, one row per agent run kept forever, because `claims` holds only the latest run per ticket and the success metrics need the history. `make smoke-stack` checks it end to end.
 3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Twelve seed stories in `stories/` with `make story` to load them; the sample story is loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap. `make test` enforces the memory budget and the fake-data conventions on all content, so the no-PHI rule is checked, not just stated.
 4. **Happy path.** Done. Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. Built with both listener copies from the start, since the claim makes that safe; the logs show the second copy skipping the Generating webhook as already claimed. A stub model (`LLM_MODE=stub`) makes the flow testable without the Claude API. `make smoke-happy` checks it end to end. A crashed run leaves its claim in place on purpose, so expiry records the failure; the poller that then picks the ticket up comes in stage 7.
-5. **Revision loop.** Fail Review with comments, revise runs, version 2 and later, and the announcement comment that maps comments to changes.
+5. **Revision loop.** Done. Fail Review records the fail on the version reviewed and starts a revise run under the same claim rules. The run reads the plan version back from its Jira attachment, revises it from the latest round's comments (earlier rounds as history), runs the same self-check, attaches the next version and answers each comment in its announcement. Fail Review with no comments gets a question and no new version. Generate and revise calls share one cached copy of `generator/` (it now goes first in the prompt). `make smoke-revise` checks it end to end.
 6. **Redundancy.** Both listener copies behind the load balancer.
 7. **Failure drills.** Scripted and repeatable, one `make drill-<name>` per recovery path:
    - Duplicate webhook delivery, including copies sent to different listener copies: one run only.
@@ -483,7 +483,6 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 
 ## Open questions
 
-- **License expiry behavior.** What Jira does when the 3-hour license runs out was not verified (see Bootstrap spike results). The warning and `make restart-jira` cover it in practice.
 - **Jira Cloud Free-plan validators.** A third-party source says the Free plan doesn't allow workflow conditions or validators. This is unconfirmed. If it's true, the comment-required validator on Fail Review won't work on Free. The no-feedback fallback in Feedback source covers it either way.
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
 - **Required comment on Fail Review.** Fail Review now has a comment screen, but the comment is optional. Whether Jira Data Center can natively *require* it, or needs a Marketplace app, is still unchecked. The revise run's no-feedback fallback covers us either way.

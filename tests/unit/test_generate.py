@@ -85,3 +85,33 @@ def test_reference_material_is_stable_and_complete():
     for name in ("test-plan.md", "test-actors.md", "telemedicine-rules.md", "critic-checklist.md",
                  "system-knowledge.md", "lessons.md", "example-reschedule-visit.md"):
         assert name in first
+
+
+def revision(comments=("Add an expired-consent scenario.",)):
+    from app.agent.generate import Revision
+    from app.jira_client import Comment
+    from datetime import datetime, timezone
+    return Revision(dict(GOOD), 1, [Comment("reviewer", datetime.now(timezone.utc), body) for body in comments])
+
+
+def revised(**changes):
+    return dict(plan(**changes), responses=[{"comment": "R1", "response": "Added S3."}])
+
+
+def test_revise_mode_sends_plan_and_comments_and_keeps_responses():
+    model = ScriptedModel(critic=[{"findings": []}])
+    model.answers["revise"] = [revised()]
+    result = generate_plan(TICKET, model, revision=revision())
+    request = model.requests[0]
+    assert request.purpose == "revise" and "responses" in request.schema["properties"]
+    assert '<comment id="R1" author="reviewer">' in request.task and "plan version 1" in request.task
+    assert GOOD["actors"] in request.task
+    assert result.responses == [{"comment": "R1", "response": "Added S3."}]
+    assert "responses" not in result.sections
+
+
+def test_revise_mode_runs_the_same_self_check():
+    model = ScriptedModel(fix=[plan()], critic=[blocker(), {"findings": []}])
+    model.answers["revise"] = [revised()]
+    result = generate_plan(TICKET, model, revision=revision())
+    assert [r.purpose for r in model.requests] == ["revise", "critic", "fix", "critic"] and not result.blockers

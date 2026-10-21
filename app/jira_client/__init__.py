@@ -26,6 +26,13 @@ class Comment:
     body: str
 
 
+@dataclass(frozen=True)
+class StatusChange:
+    at: datetime
+    from_status: str | None
+    to_status: str        # the first entry is the ticket's creation, in its first status
+
+
 from app.jira_client.datacenter import DataCenterJira, JiraError  # noqa: E402
 
-__all__ = ["Comment", "DataCenterJira", "JiraError", "Ticket"]
+__all__ = ["Comment", "DataCenterJira", "JiraError", "StatusChange", "Ticket"]

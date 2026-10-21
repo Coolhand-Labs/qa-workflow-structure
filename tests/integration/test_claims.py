@@ -88,5 +88,12 @@ def test_plan_versions_and_review(conn):
     assert coord.next_plan_version(conn, "T6") == 1
     coord.record_plan_version(conn, "T6", "QA-6", 1, run, "10001")
     assert coord.next_plan_version(conn, "T6") == 2
+    assert coord.latest_plan_version(conn, "T6") == (1, "10001")
+    # Fail Review with no comments leaves v1 in review; the next review replaces the outcome.
+    assert coord.record_review(conn, "T6", "fail") == 1
     assert coord.record_review(conn, "T6", "pass") == 1
-    assert coord.record_review(conn, "T6", "pass") is None   # already reviewed
+    coord.record_plan_version(conn, "T6", "QA-6", 2, run, "10002")
+    assert coord.record_review(conn, "T6", "fail") == 2
+    outcomes = conn.execute("SELECT version, review_outcome FROM plan_versions WHERE ticket_id = 'T6' ORDER BY version").fetchall()
+    assert outcomes == [(1, "pass"), (2, "fail")]
+    assert coord.record_review(conn, "T-none", "pass") is None

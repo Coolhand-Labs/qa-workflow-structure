@@ -128,3 +128,25 @@ def assemble(ticket_key, summary, version, generated_at, sections, blockers, min
         notes.append(extra)
     out += ["## Reviewer notes", "", "\n".join(notes) if notes else "None.", ""]
     return "\n".join(out)
+
+
+def parse_plan(markdown: str) -> dict:
+    """Split a posted plan back into its sections, the inverse of assemble().
+
+    A revise run starts from the plan version the reviewer read, as stored
+    in Jira. The Unresolved critic blockers and Reviewer notes sections are
+    recomputed on every run, so they aren't returned.
+    """
+    headings = {f"## {heading}": key for key, heading in TEMPLATE_ORDER}
+    sections, current, lines = {}, None, []
+    for line in markdown.splitlines() + ["## end"]:
+        if line.startswith("## "):
+            if current:
+                sections[current] = "\n".join(lines).strip()
+            current, lines = headings.get(line.strip()), []
+        elif current:
+            lines.append(line)
+    missing = [key for key in GENERATION_ORDER if key not in sections]
+    if missing:
+        raise ValueError(f"plan is missing sections: {', '.join(missing)}")
+    return sections
