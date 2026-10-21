@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 5 of 9 (revision loop).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. The poller that recovers missed webhooks comes in stage 7.
+> **Status: Build stage 6 of 9 (redundancy).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. Two listener copies share the work, and stopping one loses nothing. The poller that recovers missed webhooks comes in stage 7.
 
 ## Run it
 
@@ -15,12 +15,12 @@ cp .env.example .env     # then set ANTHROPIC_API_KEY
 make demo
 ```
 
-The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the Jira URL and the sample story:
+The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the board URL, the sample story and the logins. Then run `make open` to open the board in your browser (see [Use Jira during the demo](#use-jira-during-the-demo)).
 
-- Jira: <http://localhost:8080>
+- Jira: <http://localhost:8080>, board at <http://localhost:8080/projects/QA>
 - Listener health: <http://localhost:8090/health> (which listener copy answered, database and schema status)
 - Mail catcher: <http://localhost:8025> (the ops and TechOps emails land here instead of being sent)
-- Logins: `admin`, `reviewer` and `qa-agent`, with the passwords in `.env` (local demo defaults)
+- Logins: `reviewer` / `reviewer-demo` and `admin` / `admin-demo` (local demo defaults, set in `.env`). `qa-agent` is the agent's service account.
 - Sample story: `QA-1`, in **Backlog**. Use **Start Test Planning** on it to start test planning.
 
 Other commands:
@@ -28,6 +28,8 @@ Other commands:
 | Command | What it does |
 | --- | --- |
 | `make demo` | Start everything and configure Jira. Safe to run again. |
+| `make open` | Open the Jira board in your browser and print the logins |
+| `make agent-logs` | Follow the listener copies and agent runs: claims, skipped duplicates, model calls with token counts, posted plans |
 | `make story FILE=stories/01-cancel-visit.md` | Create a story in Backlog from a file (or write one in the Jira UI) |
 | `make bootstrap` | Re-run the Jira configuration only |
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
@@ -37,7 +39,35 @@ Other commands:
 | `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
 | `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Set `LLM_MODE=stub` to run it without the Claude API. |
 | `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
+| `make smoke-redundancy` | Sends one webhook 11 times across both listener copies (expects exactly one run), then stops one copy and checks the next webhook still gets a plan. Use `LLM_MODE=stub` unless you want to pay for two plans. |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
+
+## Use Jira during the demo
+
+Run `make open`. It opens the **QA board** and prints the logins. Log in as **`reviewer`** / **`reviewer-demo`**. The reviewer can use every transition a person uses: Start Test Planning, Pass Review and Fail Review. `admin` / `admin-demo` is the Jira administrator.
+
+The board has one column per status: **Backlog**, **Ready for Test Planning**, **Generating**, **In Review**, **Revising** and **Ready for Development**. Each column refreshes when you reload the page.
+
+**Start generation on a story.** Do either of these:
+
+- Drag the card from **Backlog** to **Ready for Test Planning**.
+- Open the story and use **Backlog ▸ Start Test Planning**.
+
+Within a few seconds the listener moves it to **Generating**. About a minute later the agent attaches `test-plan-QA-n-v1.md`, comments, and moves it to **In Review**. `QA-1` is waiting in Backlog for this. Run `make agent-logs` in a terminal to watch it happen.
+
+**Add a story.** Either load one of the seed stories, for example `make story FILE=stories/05-license-lapse.md`, or use **Create** in Jira (project *QA Test Planning*, type *Story*). Put the acceptance criteria in the description under a line that says `Acceptance criteria:`, one `*` bullet each. A story without them still gets a plan, plus a comment flagging the gap. Use made-up data only.
+
+**Review a plan.** Open the attachment on the story. Then use one of these:
+
+- **Pass Review** moves the story to Ready for Development.
+- **Fail Review** asks for a comment saying what to change. The agent revises the plan into version 2, attaches it, and answers each review comment in its announcement. Comments left on the story during the review count too, not only the one on the Fail Review screen.
+- **Fail Review** with no comment gets a question back and no new version.
+
+**Good to know.**
+
+- The first visit shows two Jira tips (dark theme and a time-zone notice). Dismiss them.
+- The Jira license lasts 3 hours from each Jira start. If Jira starts refusing new stories, run `make restart-jira`.
+- Every generation and revision calls the Claude API, costing roughly 15 cents on Sonnet. Set `LLM_MODE=stub` in `.env` and rerun `make demo` for free placeholder plans.
 
 ## Where things live
 
@@ -115,7 +145,7 @@ People use Start Test Planning, Pass Review and Fail Review. Only members of the
 
 - **Model:** Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort, set by `AGENT_MODEL` and `AGENT_EFFORT` in `.env`.
 - **Calls per plan:** one generation call, then one critic call, plus one fix call and one more critic call per fix round. There are at most 3 iterations.
-- **Caching:** everything in `generator/` is sent as a cached prefix, so after the first run it's billed at the cache-read rate.
+- **Caching:** everything in `generator/` is sent as a cached prefix. Each call type (generate and fix, revise, critic) keeps its own cache entry, so a second call of the same type within 5 minutes reads it at the cache-read rate.
 - **Refusals:** requests opt into the API's default server-side refusal fallback (`fallbacks: "default"`), so a safety decline is retried on Anthropic's recommended fallback model instead of failing the run.
 - **No API key?** Set `LLM_MODE=stub` in `.env`. The agent then posts a canned placeholder plan, which is enough to see the Jira flow work.
 

@@ -9,7 +9,8 @@ Steps:
   2. Create the demo users and the Reviewers project role.
   3. Create the QA project, statuses, the Fail Review screen and the
      workflow, and attach the workflow to the project.
-  4. Create the custom fields and add them to the project's screens.
+  4. Create the custom fields and add them to the project's screens, and
+     give the project board one column per workflow status.
   5. Register the webhook to the listener, signed with a shared secret.
   6. Create the agent's personal access token for the listener.
   7. Create the sample story in Backlog.
@@ -372,6 +373,31 @@ def ensure_fields_on_screens(jira, field_ids):
 
 # 5. Webhook -----------------------------------------------------------------
 
+def ensure_board_columns(jira, ids):
+    """One board column per status, in workflow order, so the demo can be watched on the board.
+
+    The Kanban project template's board has its own columns (Selected for
+    Development, In Progress, Done), which would leave our statuses off the
+    board. Jira Data Center has no public REST API for board columns, so
+    this uses the endpoint the board settings page uses.
+    """
+    board = jira.get(f"/rest/agile/1.0/board?projectKeyOrId={PROJECT_KEY}").json()["values"][0]["id"]
+    statuses = json.loads((JIRA_DIR / "workflow" / "statuses.json").read_text())["statuses"]
+    wanted = [("Backlog", ids["Backlog"])] + [(st["name"], ids[st["name"]]) for st in statuses]
+    model = jira.get(f"/rest/greenhopper/1.0/rapidviewconfig/editmodel.json?rapidViewId={board}").json()
+    current = [(c["name"], [m["id"] for m in c["mappedStatuses"]])
+               for c in model["rapidListConfig"]["mappedColumns"] if not c["isKanPlanColumn"]]
+    if current == [(name, [sid]) for name, sid in wanted]:
+        return board
+    jira.put_json("/rest/greenhopper/1.0/rapidviewconfig/columns", {
+        "rapidViewId": board, "currentStatisticsField": {"id": "issueCount_"},
+        "mappedColumns": [{"name": name, "min": "", "max": "", "isKanPlanColumn": False, "mappedStatuses": [{"id": sid}]}
+                          for name, sid in wanted],
+    })
+    log("Set the board's columns to the workflow statuses.")
+    return board
+
+
 def webhook_secret():
     path = STATE_DIR / "webhook_secret"
     if not path.exists():
@@ -461,13 +487,16 @@ def main():
 
     field_ids = ensure_fields(jira)
     ensure_fields_on_screens(jira, field_ids)
+    board = ensure_board_columns(jira, ids)
     ensure_webhook(jira)
     ensure_agent_token()
     sample = ensure_sample_story(jira)
 
     log("Done.")
-    log(f"  Jira:          {JIRA_BASE_URL}  (admin / reviewer / qa-agent; passwords in .env)")
+    log(f"  Board:         {JIRA_BASE_URL}/secure/RapidBoard.jspa?rapidView={board}   (`make open` opens it)")
     log(f"  Sample story:  {JIRA_BASE_URL}/browse/{sample}  (in Backlog; use Start Test Planning)")
+    log(f"  Log in as:     {REVIEWER[0]} / {REVIEWER[1]}   (can use every transition a person uses)")
+    log(f"                 {ADMIN[0]} / {ADMIN[1]}   (Jira administrator)")
 
 
 if __name__ == "__main__":

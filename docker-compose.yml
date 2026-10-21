@@ -59,7 +59,7 @@ services:
       context: .
       dockerfile: app/Dockerfile
     deploy:
-      replicas: 2
+      replicas: 2   # deploy/load-balancer/nginx.conf lists each copy by name; keep the two in step
     depends_on:
       coord-db:
         condition: service_healthy

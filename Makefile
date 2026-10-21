@@ -1,10 +1,11 @@
-.PHONY: demo down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise test
+.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy test
 
 COMPOSE := docker compose
 
 ## demo: start everything and configure Jira (safe to run again)
 demo: .env
-	@grep -q '^ANTHROPIC_API_KEY=.\+' .env || { echo "Set ANTHROPIC_API_KEY in .env first."; exit 1; }
+	@grep -q '^ANTHROPIC_API_KEY=.\+' .env || grep -q '^LLM_MODE=stub' .env || \
+		{ echo "Set ANTHROPIC_API_KEY in .env first (or LLM_MODE=stub to run without the Claude API)."; exit 1; }
 	@mkdir -p .state
 	# The listener starts first: Jira doesn't retry webhooks it can't deliver.
 	$(COMPOSE) up -d --build --wait coord-db listener-app listener mail
@@ -27,6 +28,17 @@ restart-jira:
 	$(COMPOSE) restart jira
 	$(COMPOSE) run --rm bootstrap
 
+## open: open the demo's Jira board in your browser and print the logins
+open:
+	@port=$$(grep -s '^JIRA_PORT=' .env | cut -d= -f2-); url="http://localhost:$${port:-8080}/projects/QA"; \
+	reviewer=$$(grep -s '^JIRA_REVIEWER_PASSWORD=' .env | cut -d= -f2-); admin=$$(grep -s '^JIRA_ADMIN_PASSWORD=' .env | cut -d= -f2-); \
+	mail=$$(grep -s '^MAIL_UI_PORT=' .env | cut -d= -f2-); \
+	echo "Jira board:  $$url"; \
+	echo "Log in as:   reviewer / $${reviewer:-reviewer-demo}   (uses Start Test Planning, Pass Review, Fail Review)"; \
+	echo "             admin / $${admin:-admin-demo}   (Jira administrator)"; \
+	echo "Ops email:   http://localhost:$${mail:-8025}"; \
+	if command -v open >/dev/null; then open "$$url"; elif command -v xdg-open >/dev/null; then xdg-open "$$url"; fi
+
 ## down: stop everything, keep the data
 down:
 	$(COMPOSE) down
@@ -36,8 +48,13 @@ reset:
 	$(COMPOSE) down -v
 	rm -rf .state
 
+## logs: follow Jira's own logs
 logs:
 	$(COMPOSE) logs -f jira
+
+## agent-logs: follow what the listener copies and agent runs are doing (claims, model calls, posted plans)
+agent-logs:
+	$(COMPOSE) logs -f listener-app | grep --line-buffered -v '/health'
 
 ## test: unit tests, plus claim tests against the coordination database (no Jira needed)
 test:
@@ -58,6 +75,10 @@ smoke-happy:
 ## smoke-revise: Fail Review with comments -> v2, Fail Review with none -> asks, then Pass Review
 smoke-revise:
 	python3 tests/smoke/revision_path.py
+
+## smoke-redundancy: 11 copies of one webhook across both listener copies -> one run; one copy stopped -> nothing lost
+smoke-redundancy:
+	python3 tests/smoke/redundancy.py
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:

@@ -286,15 +286,16 @@ The ideal deployment is a self-contained demo: clone the repository, run one com
 
 `make demo` (a thin wrapper around Docker Compose) does the following:
 
-1. Checks `.env` for the required keys and stops with a clear message if one is missing. `ANTHROPIC_API_KEY` is required. `COOLHAND_API_KEY` is optional; without it the improvement layer is off.
+1. Checks `.env` for the required keys and stops with a clear message if one is missing. `ANTHROPIC_API_KEY` is required, unless `LLM_MODE=stub` is set for placeholder plans. `COOLHAND_API_KEY` is optional; without it the improvement layer is off.
 2. Starts every container (see Containers below).
 3. Waits for Jira to finish starting. A first start takes about 3 minutes; the command shows progress instead of looking hung.
-4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the webhooks pointing at the listener, the agent's service account with its personal access token, and a reviewer account. This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
+4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the webhooks pointing at the listener, the agent's service account with its personal access token, a reviewer account, and the project board's columns (one per status, so the whole flow can be watched on the board). This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
 5. Creates **one sample story** in **Backlog**, with acceptance criteria and fictional content. It is deliberately not moved into test planning, so the person running the demo can use Start Test Planning themselves and watch the trigger fire.
-6. Prints the URLs and demo logins: Jira, the mail viewer, and the listener's health page.
+6. Prints the URLs and demo logins: the Jira board, the mail viewer, and the listener's health page.
 
 Other commands:
 
+- `make open` opens the Jira board in the browser and prints the logins (`reviewer` for every transition a person uses, `admin` for administration). `make agent-logs` follows the listener copies and agent runs.
 - `make story FILE=stories/<name>.md` creates a new story in Backlog from a Markdown file. Stories can also be written directly in the Jira UI. Either way, using Start Test Planning moves them into generation.
 - `make down` stops everything and keeps the data. `make reset` wipes it back to a fresh first start.
 - `make restart-jira` restarts Jira only, which also gives the timebomb license a fresh 3 hours.
@@ -308,7 +309,7 @@ Other commands:
 | Jira database | Postgres, used only by Jira |
 | Coordination database | Postgres for `claims`, `runs`, `failed_attempts` and `plan_versions`, kept separate from Jira's database |
 | Listener (×2) | Two copies of the listener and poller, to demonstrate redundancy |
-| Load balancer | nginx (1.27.3 or later, for upstream `resolve`), round-robining Jira's webhooks across the listener copies. Host port 8090 by default, since 8000 is often taken |
+| Load balancer | nginx (1.27.3 or later, for upstream `resolve`), round-robining Jira's webhooks across the listener copies. Each copy is listed by its own container name, so a stopped copy only removes itself (see Build stages, stage 6). Host port 8090 by default, since 8000 is often taken |
 | Mail catcher | Captures the ops and TechOps emails so they can be viewed in a browser instead of being sent |
 
 Jira and the listeners share a Docker network, so webhooks go straight from Jira to the load balancer. No public URL or tunnel is needed.
@@ -435,7 +436,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Twelve seed stories in `stories/` with `make story` to load them; the sample story is loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap. `make test` enforces the memory budget and the fake-data conventions on all content, so the no-PHI rule is checked, not just stated.
 4. **Happy path.** Done. Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. Built with both listener copies from the start, since the claim makes that safe; the logs show the second copy skipping the Generating webhook as already claimed. A stub model (`LLM_MODE=stub`) makes the flow testable without the Claude API. `make smoke-happy` checks it end to end. A crashed run leaves its claim in place on purpose, so expiry records the failure; the poller that then picks the ticket up comes in stage 7.
 5. **Revision loop.** Done. Fail Review records the fail on the version reviewed and starts a revise run under the same claim rules. The run reads the plan version back from its Jira attachment, revises it from the latest round's comments (earlier rounds as history), runs the same self-check, attaches the next version and answers each comment in its announcement. Fail Review with no comments gets a question and no new version. The `generator/` material goes first in the prompt and is cached. The output schema is part of the cached prefix, so each call type (generate and fix, revise, critic) has its own cache entry. Within 5 minutes, a second call of the same type reads it (seen on Sonnet: the second critic call read about 10,300 cached tokens). `make smoke-revise` checks it end to end.
-6. **Redundancy.** Both listener copies behind the load balancer.
+6. **Redundancy.** Done. Both listener copies behind the load balancer. `make smoke-redundancy` sends one webhook 11 times across both copies (exactly one run), then stops a copy and checks the next webhook still produces a plan. The first run of that test lost a webhook: when a copy stopped, Docker's DNS briefly failed the shared `listener-app` name, nginx emptied its whole upstream, answered Jira with a 502, and Jira doesn't retry. nginx now lists each copy by its own name, with a 2-second connect timeout and a retry on the other copy. A webhook can still be lost when both copies are down, which is what the stage 7 poller is for.
 7. **Failure drills.** Scripted and repeatable, one `make drill-<name>` per recovery path:
    - Duplicate webhook delivery, including copies sent to different listener copies: one run only.
    - Kill a run mid-flight: the claim expires, the next pickup records an expired-claim failure, and a new run takes over.
