@@ -53,8 +53,9 @@ class ClaudeLLM:
                                "format": {"type": "json_schema", "schema": request.schema}},
                 system=[
                     # The generator material is identical for every call until a PR
-                    # changes it, so it goes first and is cached: generate, revise,
-                    # fix and critic calls all share the one cached prefix.
+                    # changes it, so it goes first and is cached. The output schema is
+                    # part of the cached prefix, so each call type (generate and fix,
+                    # revise, critic) keeps its own cache entry, reused for 5 minutes.
                     {"type": "text", "text": request.reference, "cache_control": {"type": "ephemeral"}},
                     {"type": "text", "text": request.system},
                 ],
