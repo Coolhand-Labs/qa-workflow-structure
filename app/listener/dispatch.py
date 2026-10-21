@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from app import coord
+from app.agent import improvement
+from app.agent.feedback import review_rounds
 from app.agent.run import mirror_failures, run_agent
 from app.jira_client import DataCenterJira
 
@@ -60,7 +62,26 @@ def record_review(ctx: Context, ticket, outcome: str) -> str:
     with ctx.connect() as conn:
         version = coord.record_review(conn, ticket.id, outcome)
     log.info(f"review {outcome}", extra={"fields": {"ticket": ticket.key, "version": version}})
+    if version is not None:
+        # Reporting to Coolhand reads Jira and calls an outside service, so it
+        # runs off the webhook's path.
+        ctx.executor.submit(report_review, ctx, ticket, version, outcome)
     return f"recorded {outcome}"
+
+
+def report_review(ctx: Context, ticket, version: int, outcome: str) -> None:
+    """Send the review outcome, and for a fail the round's review comments, to Coolhand."""
+    try:
+        with ctx.connect() as conn:
+            request_id = coord.plan_version_trace(conn, ticket.id, version)
+        comments = []
+        if outcome == "fail":
+            current, _ = review_rounds(ctx.jira.status_history(ticket.key), ctx.jira.comments(ticket.key),
+                                       ctx.jira.username())
+            comments = current.comments if current else []
+        improvement.report_review(request_id, outcome, ticket.key, version, comments)
+    except Exception as err:   # the improvement layer must never break the review flow
+        log.warning("couldn't report the review to Coolhand", extra={"fields": {"ticket": ticket.key, "error": str(err)}})
 
 
 def start_run(ctx: Context, ticket, trigger) -> str:

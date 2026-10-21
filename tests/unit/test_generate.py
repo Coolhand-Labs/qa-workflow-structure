@@ -115,3 +115,19 @@ def test_revise_mode_runs_the_same_self_check():
     model.answers["revise"] = [revised()]
     result = generate_plan(TICKET, model, revision=revision())
     assert [r.purpose for r in model.requests] == ["revise", "critic", "fix", "critic"] and not result.blockers
+
+
+def with_id(answer, request_id):
+    return dict(answer, _request_id=request_id)
+
+
+def test_request_id_is_the_last_call_that_changed_the_sections():
+    model = ScriptedModel(generate=[with_id(plan(), "req_gen")], fix=[with_id(plan(), "req_fix")],
+                          critic=[with_id(blocker(), "req_c1"), with_id({"findings": []}, "req_c2")])
+    result = generate_plan(TICKET, model)
+    assert result.request_id == "req_fix" and "_request_id" not in result.sections
+
+
+def test_request_id_without_fix_rounds_is_the_draft():
+    model = ScriptedModel(generate=[with_id(plan(), "req_gen")], critic=[with_id({"findings": []}, "req_c1")])
+    assert generate_plan(TICKET, model).request_id == "req_gen"

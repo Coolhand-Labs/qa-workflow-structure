@@ -16,6 +16,8 @@ import re
 import time
 from dataclasses import dataclass
 
+from app.agent import improvement
+
 log = logging.getLogger("agent.llm")
 
 
@@ -41,8 +43,10 @@ class ClaudeLLM:
         self.effort = effort
 
     def complete(self, request: Request) -> dict:
+        """Returns the parsed answer, plus "_request_id": the Anthropic request ID, which
+        links the call to its Coolhand trace."""
         try:
-            with self.client.beta.messages.stream(
+            with improvement.call_context(request.purpose), self.client.beta.messages.stream(
                 model=self.model,
                 max_tokens=64000,
                 # On a safety decline, the API re-runs the request on Anthropic's
@@ -85,7 +89,9 @@ class ClaudeLLM:
         text = next((b.text for b in message.content if b.type == "text"), None)
         if text is None:
             raise LLMError(f"no text in the answer (stop_reason {message.stop_reason})")
-        return json.loads(text)
+        answer = json.loads(text)
+        answer["_request_id"] = request_id
+        return answer
 
 
 class StubLLM:

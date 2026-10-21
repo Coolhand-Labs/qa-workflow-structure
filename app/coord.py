@@ -114,9 +114,16 @@ def next_plan_version(conn, ticket_id: str) -> int:
                         (ticket_id,)).fetchone()[0]
 
 
-def record_plan_version(conn, ticket_id, ticket_key, version, run_id, attachment_id) -> None:
-    conn.execute("""INSERT INTO plan_versions (ticket_id, ticket_key, version, run_id, attachment_id)
-                    VALUES (%s, %s, %s, %s, %s)""", (ticket_id, ticket_key, version, run_id, attachment_id))
+def record_plan_version(conn, ticket_id, ticket_key, version, run_id, attachment_id, request_id=None) -> None:
+    """request_id: the Anthropic request ID of the call that wrote the plan, which Coolhand matches feedback on."""
+    conn.execute("""INSERT INTO plan_versions (ticket_id, ticket_key, version, run_id, attachment_id, coolhand_trace_id)
+                    VALUES (%s, %s, %s, %s, %s, %s)""", (ticket_id, ticket_key, version, run_id, attachment_id, request_id))
+
+
+def plan_version_trace(conn, ticket_id: str, version: int) -> str | None:
+    row = conn.execute("SELECT coolhand_trace_id FROM plan_versions WHERE ticket_id = %s AND version = %s",
+                       (ticket_id, version)).fetchone()
+    return row[0] if row else None
 
 
 def latest_plan_version(conn, ticket_id: str) -> tuple[int, str] | None:

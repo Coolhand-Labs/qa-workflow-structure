@@ -8,6 +8,14 @@ Endpoints:
   GET  /health        database, schema and secret status for this copy
 """
 
+import os
+
+# Coolhand Labs traces every Claude API call by patching the HTTP client the
+# Anthropic SDK uses, so it must load before anything creates that client.
+# Without a COOLHAND_API_KEY the improvement layer is off.
+if os.environ.get("COOLHAND_API_KEY"):
+    import coolhand  # noqa: F401  (auto-initializes from the environment)
+
 import json
 import logging
 import sys

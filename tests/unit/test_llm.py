@@ -50,7 +50,8 @@ REQUEST = llm.Request("generate", "instructions", "reference material", "the sto
 
 def test_returns_parsed_json_and_sends_cached_reference():
     model, sent = claude(message())
-    assert model.complete(REQUEST) == {"ok": True}
+    # The request ID links the call to its Coolhand trace, for review feedback.
+    assert model.complete(REQUEST) == {"ok": True, "_request_id": "req_test"}
     assert sent["model"] == "claude-sonnet-5-5"
     assert sent["thinking"] == {"type": "adaptive"}
     assert sent["output_config"]["format"]["schema"] == {"type": "object"}

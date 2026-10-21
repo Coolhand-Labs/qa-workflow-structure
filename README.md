@@ -152,6 +152,16 @@ People use Start Test Planning, Pass Review and Fail Review. Only members of the
 - **Refusals:** requests opt into the API's default server-side refusal fallback (`fallbacks: "default"`), so a safety decline is retried on Anthropic's recommended fallback model instead of failing the run.
 - **No API key?** Set `LLM_MODE=stub` in `.env`. The agent then posts a canned placeholder plan, which is enough to see the Jira flow work.
 
+## Coolhand Labs (the improvement layer)
+
+[Coolhand Labs](https://coolhandlabs.com) watches the agent and proposes improvements to [`generator/`](generator/) as pull requests. It's on when `COOLHAND_API_KEY` is set in `.env`, and off otherwise.
+
+- **Traces:** every Claude call the agent makes is recorded, labelled by call type (generate, revise, fix, critic). Coolhand's SDK is imported once at startup in [`app/listener/main.py`](app/listener/main.py) and hooks the HTTP client the Anthropic SDK uses. The API key header is masked, and nothing else (Jira, Postgres, email) is captured.
+- **Review feedback:** Pass Review is sent as a "like" on the call that wrote that plan version. Fail Review is sent as a "dislike", with the review comments as the explanation. See [`app/agent/improvement.py`](app/agent/improvement.py).
+- **Pull requests:** Coolhand needs access to this repository on GitHub. An admin connects it in Coolhand, after pushing it to GitHub.
+
+All content sent is fictional demo data (see the no-PHI/PII rule in [`CLAUDE.md`](CLAUDE.md)).
+
 ## About the local Jira
 
 - **Jira Software Data Center 11.3**, from Atlassian's official Docker image. Atlassian stopped selling new Data Center licenses in March 2026, so the demo uses Atlassian's published **developer ("timebomb") license**.

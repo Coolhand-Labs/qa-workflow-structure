@@ -96,9 +96,11 @@ Coolhand Labs ([coolhandlabs.com](https://coolhandlabs.com)) is a third-party pl
 
 **What we send it.** Coolhand learns from data we push to it, not by reading Jira itself:
 
-- **LLM traces.** The agent's Claude calls (generation, critic, revision) are instrumented with Coolhand's Python SDK.
-- **Human feedback.** The review comments left during In Review (see Feedback source for which ones count), attached to the run that produced the plan version under review through the `plan_versions` table.
-- **Outcome signals.** The review result (pass or fail) for each plan version, which gives pass/fail rates across tickets.
+- **LLM traces.** Every Claude call (generate, revise, fix, critic) is captured by Coolhand's Python SDK (`coolhand`, pinned to 0.10.0, the first release that hooks `httpx2`, which the Anthropic SDK uses). It is imported once when the listener starts and records calls from the HTTP layer, with no changes at the call sites. Each call is labelled with a workload (`qa-test-plan-agent`) and a template per call type (`qa-test-plan-agent/generate`, `/revise`, `/fix`, `/critic`), so Coolhand can tell the agent's steps apart. The Anthropic API key header is masked before anything is sent, and only Claude API traffic is captured: Jira, Postgres and email don't go through that HTTP client.
+- **Human feedback.** On Fail Review, the review comments of that round (see Feedback source for which ones count) are sent as a "dislike" with the comments as the explanation. They are matched to the Claude call that last changed the reviewed plan version's sections, through its Anthropic request ID, stored in `plan_versions.coolhand_trace_id`.
+- **Outcome signals.** Pass Review is sent the same way as a "like", which gives pass/fail rates across tickets and versions.
+
+Feedback is sent by the listener in the background when the webhook arrives, so a slow or unavailable Coolhand never holds up the review flow, and errors are logged rather than raised. Without `COOLHAND_API_KEY` in `.env`, nothing is loaded or sent. Code: `app/listener/main.py` (the import), `app/agent/improvement.py` (labels and feedback), `app/listener/dispatch.py` (reporting each review).
 
 From these it spots recurring patterns, not one-offs, in what reviewers flag and what fails. It then proposes changes to the generator's source material as pull requests. The PR is the human gate: nothing touches the generator until a developer merges it, and every change can be reviewed and reverted.
 
@@ -106,7 +108,9 @@ From these it spots recurring patterns, not one-offs, in what reviewers flag and
 
 **Open questions:**
 
-- Confirm the SDK supports attaching feedback and outcomes after the fact. A review can happen hours after the LLM call, so we need a trace or run ID to correlate them. The `plan_versions` table gives us the run ID; the question is what the SDK accepts.
+- **Answered:** the SDK accepts feedback after the fact (`create_feedback`), matched on the provider's request ID, which we store per plan version.
+- **Feedback matching unconfirmed.** In the first real run (QA-16, Oct 21, 2026) all three reviews were accepted, but the response's `llm_request_log_id` was empty, so the link to the traced call couldn't be confirmed from here; reading logs back needs a non-public key. Check in the Coolhand dashboard that feedback appears on the right calls. If it doesn't, add `original_output` (the call's raw text) as a second matching field.
+- **Pull requests.** Coolhand needs access to the GitHub repository to open PRs against `generator/`. The demo's repository is `Coolhand-Labs/qa-workflow-structure` (private); connecting it is done by an admin of that repository in Coolhand, and the local commits must be pushed first.
 - Plan tier. Free allows 5 suggestions/week and charges $2 per PR, which is likely enough for a demo.
 
 ## Test plan template
@@ -446,7 +450,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
    - Coordination database stopped: no runs start, tickets wait, and the poller recovers them once the database is back.
    - Fail Review with no comments, or a ticket moved to Revising by hand: request-for-feedback comment, no new version.
    - Self-check cap reached (a story built to trigger a blocker): plan posted with an Unresolved critic blockers section.
-8. **Coolhand.** Instrument the runs, report feedback and outcomes, and run enough reviews for patterns to emerge. Seed reviews with a recurring piece of feedback (the same kind of gap flagged on several tickets) so there is a pattern for Coolhand to find within the demo's timeframe.
+8. **Coolhand.** Code done: traces, call labels, review feedback and outcomes (see Improvement layer). Verified with a real revision cycle: traces delivered with no failures, and all three reviews accepted. Still to do: confirm feedback matching in the dashboard, connect the repository for PRs, and run enough reviews for patterns to emerge. Seed reviews with a recurring piece of feedback (the same kind of gap flagged on several tickets) so there is a pattern for Coolhand to find within the demo's timeframe.
 9. **README and dry run.** Write the README, then follow it on a clean machine from a fresh clone, run the full demo script end to end, and check the success criteria.
 
 ## Success criteria

@@ -119,6 +119,7 @@ class Result:
     iterations: int = 0
     missing_criteria: bool = False
     responses: list[dict] = field(default_factory=list)     # revise mode: {"comment": "R1", "response": ...}
+    request_id: str | None = None   # the Claude call that last changed the sections; Coolhand feedback attaches here
 
 
 def reference_material() -> str:
@@ -166,6 +167,11 @@ def revision_task(task, revision: Revision) -> str:
     return "\n".join(lines)
 
 
+def ask(model, request) -> tuple[dict, str | None]:
+    answer = model.complete(request)
+    return answer, answer.pop("_request_id", None)
+
+
 def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time.monotonic,
                   revision: Revision | None = None) -> Result:
     started = clock()
@@ -175,9 +181,9 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
 
     responses = []
     if revision is None:
-        sections = model.complete(llm_module.Request("generate", GENERATOR_SYSTEM, reference, task, SECTIONS_SCHEMA))
+        sections, request_id = ask(model, llm_module.Request("generate", GENERATOR_SYSTEM, reference, task, SECTIONS_SCHEMA))
     else:
-        answer = model.complete(llm_module.Request(
+        answer, request_id = ask(model, llm_module.Request(
             "revise", GENERATOR_SYSTEM, reference, revision_task(task, revision), REVISION_SCHEMA))
         responses = answer.pop("responses")
         sections = answer
@@ -185,7 +191,7 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
     for iteration in range(1, max_iterations + 1):
         blockers = structural_findings(sections, criteria)
         if not blockers:
-            critic = model.complete(llm_module.Request(
+            critic, _ = ask(model, llm_module.Request(
                 "critic", CRITIC_SYSTEM, reference, f"{task}\n\nThe plan to review:\n\n{plan_text(sections)}", CRITIC_SCHEMA))
             found = [Finding(f["check"], CRITIC_SEVERITY[f["check"]], f["section"], f["finding"]) for f in critic["findings"]]
             blockers = [f for f in found if f.severity == "Blocker"]
@@ -193,17 +199,17 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
         log.info("self-check", extra={"fields": {"ticket": ticket.key, "iteration": iteration,
                                                  "blockers": len(blockers), "minors": len(minors)}})
         if not blockers:
-            return Result(sections, [], minors, iteration, not criteria, responses)
+            return Result(sections, [], minors, iteration, not criteria, responses, request_id)
         out_of_time = clock() - started > time_budget_s
         if iteration == max_iterations or out_of_time:
             log.warning("self-check limit reached with blockers", extra={"fields": {
                 "ticket": ticket.key, "iteration": iteration, "out_of_time": out_of_time}})
-            return Result(sections, blockers, minors, iteration, not criteria, responses)
-        sections = fix_round(model, reference, task, sections, blockers)
+            return Result(sections, blockers, minors, iteration, not criteria, responses, request_id)
+        sections, request_id = fix_round(model, reference, task, sections, blockers)
     raise AssertionError("unreachable")
 
 
-def fix_round(model, reference, task, sections, blockers) -> dict:
+def fix_round(model, reference, task, sections, blockers) -> tuple[dict, str | None]:
     """Ask for fixes, then keep every section nobody flagged exactly as it was."""
     flagged = {f.section for f in blockers}
     issues = "\n".join(f"- {f.check} in {f.section}: {f.finding}" for f in blockers)
@@ -211,5 +217,5 @@ def fix_round(model, reference, task, sections, blockers) -> dict:
                f"These problems must be fixed:\n{issues}\n\n"
                f"Change only these sections: {', '.join(sorted(flagged))}. Return every section; "
                f"return the others exactly as they are.")
-    fixed = model.complete(llm_module.Request("fix", GENERATOR_SYSTEM, reference, request, SECTIONS_SCHEMA))
-    return {name: (fixed[name] if name in flagged else sections[name]) for name in sections}
+    fixed, request_id = ask(model, llm_module.Request("fix", GENERATOR_SYSTEM, reference, request, SECTIONS_SCHEMA))
+    return {name: (fixed[name] if name in flagged else sections[name]) for name in sections}, request_id

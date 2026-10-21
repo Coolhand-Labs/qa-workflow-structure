@@ -72,7 +72,7 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
                             result.sections, result.blockers, result.minors)
         filename = f"test-plan-{ticket.key}-v{version}.md"
         attachment_id = jira.attach(ticket.key, filename, markdown.encode())
-        coord.record_plan_version(conn, ticket.id, ticket.key, version, run_id, attachment_id)
+        coord.record_plan_version(conn, ticket.id, ticket.key, version, run_id, attachment_id, result.request_id)
 
         jira.add_comment(ticket.key, announcement(version, filename, result, revision))
         if result.missing_criteria and version == 1:
