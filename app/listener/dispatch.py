@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from app import coord
-from app.agent.run import run_agent
+from app.agent.run import mirror_failures, run_agent
 from app.jira_client import DataCenterJira
 
 log = logging.getLogger("listener.dispatch")
@@ -79,6 +79,8 @@ def start_run(ctx: Context, ticket, trigger) -> str:
         if not claim.won:
             return "already claimed"
         coord.start_run(conn, run_id, ticket.id, ticket.key, mode, trigger, entered, settings.instance_id)
+        if claim.took_over_expired_run:
+            mirror_failures(ctx, conn, ticket)
 
     log.info("claimed", extra={"fields": {"ticket": ticket.key, "run_id": str(run_id), "trigger": trigger, "mode": mode,
                                          "status": ticket.status, "took_over": str(claim.took_over_expired_run or "")}})

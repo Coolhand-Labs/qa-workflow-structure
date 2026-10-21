@@ -1,4 +1,4 @@
-"""The listener: receives Jira webhooks and (from stage 4) starts agent runs.
+"""The listener: receives Jira webhooks, starts agent runs, and runs the poller.
 
 Several copies run behind the load balancer. Anything they must agree on
 goes through the coordination database, never local memory.
@@ -24,6 +24,7 @@ from app import config
 from app.agent import llm as llm_module
 from app.db.migrate import migrate
 from app.jira_client import JiraError
+from app.listener import poller
 from app.listener.dispatch import Context, handle_change
 from app.listener.webhook import parse_event, signature_valid
 
@@ -48,7 +49,9 @@ context = Context(settings=settings, llm=llm_module.from_env(), executor=ThreadP
 async def lifespan(app):
     applied = migrate(settings.coord_db_url)
     log.info("listener started", extra={"fields": {"instance": settings.instance_id, "migrations": applied}})
+    sweeper = poller.start(context)
     yield
+    sweeper.stop.set()
 
 
 app = FastAPI(title="QA test planning listener", lifespan=lifespan)

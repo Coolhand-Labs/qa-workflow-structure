@@ -21,9 +21,12 @@ class Settings:
     time_budget_s: float          # self-check time budget; always less than the claim expiry
     max_iterations: int           # self-check iteration cap
     failed_attempt_limit: int     # no more runs after this many failures in a status window
+    poll_interval_s: float        # how often the poller runs (one copy at a time)
+    state_age: timedelta          # how long a ticket sits unclaimed in a working status before the poller takes it
     smtp_host: str
     smtp_port: int
-    ops_email: str
+    ops_email: str                # late finishes
+    techops_email: str            # the poller's stuck-ticket alerts
 
     @property
     def webhook_secret(self) -> bytes:
@@ -48,7 +51,10 @@ def load() -> Settings:
         time_budget_s=budget,
         max_iterations=int(os.environ.get("MAX_ITERATIONS", 3)),
         failed_attempt_limit=int(os.environ.get("FAILED_ATTEMPT_LIMIT", 3)),
+        poll_interval_s=float(os.environ.get("POLL_INTERVAL_SECONDS", 60)),
+        state_age=timedelta(seconds=float(os.environ.get("STATE_AGE_SECONDS", 15 * 60))),
         smtp_host=os.environ.get("SMTP_HOST", "mail"),
         smtp_port=int(os.environ.get("SMTP_PORT", 1025)),
         ops_email=os.environ.get("OPS_EMAIL", "ops@example.com"),
+        techops_email=os.environ.get("TECHOPS_EMAIL", "techops@example.com"),
     )

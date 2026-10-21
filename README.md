@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 6 of 9 (redundancy).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. Two listener copies share the work, and stopping one loses nothing. The poller that recovers missed webhooks comes in stage 7.
+> **Status: Build stage 7 of 9 (poller and failure drills).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** starts a revise run: the agent reads the review comments, attaches version 2 (then 3, and so on), and answers each comment in its announcement. Fail Review with no comments gets a question back instead of a guess. Two listener copies share the work, and stopping one loses nothing. A poller recovers anything the webhooks miss (a lost webhook, a crashed or hung run, the database coming back), and `make drills` shows each recovery path working.
 
 ## Run it
 
@@ -40,6 +40,7 @@ Other commands:
 | `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Set `LLM_MODE=stub` to run it without the Claude API. |
 | `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
 | `make smoke-redundancy` | Sends one webhook 11 times across both listener copies (expects exactly one run), then stops one copy and checks the next webhook still gets a plan. Use `LLM_MODE=stub` unless you want to pay for two plans. |
+| `make drills` | Run every failure drill (about 10 minutes, free: stub model and short timings, restored afterwards). `make drill-<name>` runs one: `duplicate`, `kill-run`, `late-finish`, `cutoff`, `webhooks-off`, `db-down`, `no-feedback`, `self-check-cap`. See [`drills/run.py`](drills/run.py) for what each one checks. |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
 
 ## Use Jira during the demo
@@ -107,6 +108,8 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 | --- | --- |
 | Webhook endpoint: verifies the signature, re-reads the ticket from Jira, and decides what to do | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py), [`app/listener/dispatch.py`](app/listener/dispatch.py) |
 | The claim: one conditional SQL statement, so only one run per ticket on any number of listener copies | [`app/coord.py`](app/coord.py) |
+| The poller: every 60 seconds one copy (an advisory lock decides which) restarts tickets left unclaimed for 15 minutes or held by an expired claim, and emails TechOps | [`app/listener/poller.py`](app/listener/poller.py) |
+| Claims, failed attempts and plan versions in the coordination database | [`app/coord.py`](app/coord.py), [`app/db/migrations/`](app/db/migrations/) |
 | One agent run: generate or revise, check the claim is still held, attach, comment, set fields, Submit for Review or Resubmit for Review | [`app/agent/run.py`](app/agent/run.py) |
 | Which Jira comments count as review feedback (the latest In Review window, not written by the agent) | [`app/agent/feedback.py`](app/agent/feedback.py) |
 | Generating, revising and self-checking the plan: dependency-ordered generation, revision from review comments, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |

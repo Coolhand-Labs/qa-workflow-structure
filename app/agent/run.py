@@ -143,19 +143,29 @@ def late_finish(ctx, conn, ticket, run_id) -> str:
     log.warning("late finish: claim lost, output discarded", extra={"fields": {"ticket": ticket.key, "run_id": str(run_id)}})
     coord.record_failure(conn, ticket.id, ticket.key, run_id, "late_finish")
     coord.finish_run(conn, run_id, "late_finish")
+    mirror_failures(ctx, conn, ticket)
     ctx.jira.add_comment(ticket.key, f"An agent run ({run_id}) finished at {when} after its claim had expired, so its "
                                      "plan was discarded. Another run has taken over. (Posted by the test plan agent.)")
-    send_ops_email(ctx.settings, f"Late finish on {ticket.key}",
+    send_email(ctx.settings, ctx.settings.ops_email, f"Late finish on {ticket.key}",
                    f"Agent run {run_id} on {ticket.key} finished at {when} after its claim expired. Its output was discarded.")
     return "late_finish"
 
 
-def send_ops_email(settings, subject, body) -> None:
+def mirror_failures(ctx, conn, ticket) -> None:
+    """Copy the failed-attempt count for the ticket's current status window to Jira, for people to see."""
+    try:
+        count = coord.failures_since(conn, ticket.id, ctx.jira.status_entered_at(ticket.key))
+        ctx.jira.set_fields(ticket.key, {"failed_attempt_count": count})
+    except Exception as err:   # visibility only; never let it stop a run
+        log.warning("couldn't update failed_attempt_count", extra={"fields": {"ticket": ticket.key, "error": str(err)}})
+
+
+def send_email(settings, to, subject, body) -> None:
     message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = "qa-agent@example.com", settings.ops_email, subject
+    message["From"], message["To"], message["Subject"] = "qa-agent@example.com", to, subject
     message.set_content(body)
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
             smtp.send_message(message)
     except OSError as err:
-        log.error("couldn't send ops email", extra={"fields": {"subject": subject, "error": str(err)}})
+        log.error("couldn't send email", extra={"fields": {"subject": subject, "error": str(err)}})

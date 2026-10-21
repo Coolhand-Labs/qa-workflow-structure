@@ -35,7 +35,7 @@ def test_db_url():
 @pytest.fixture
 def conn(test_db_url):
     with coord.connect(test_db_url) as c:
-        c.execute("TRUNCATE claims, runs, failed_attempts, plan_versions")
+        c.execute("TRUNCATE claims, runs, failed_attempts, plan_versions, cutoff_alerts")
         yield c
 
 
@@ -97,3 +97,30 @@ def test_plan_versions_and_review(conn):
     outcomes = conn.execute("SELECT version, review_outcome FROM plan_versions WHERE ticket_id = 'T6' ORDER BY version").fetchall()
     assert outcomes == [(1, "pass"), (2, "fail")]
     assert coord.record_review(conn, "T-none", "pass") is None
+
+
+def test_one_failure_per_run_and_late_finish_wins(conn):
+    run, start = uuid.uuid4(), coord.now()
+    coord.record_failure(conn, "T7", "QA-7", run, "expired_claim")   # the server taking over
+    coord.record_failure(conn, "T7", "QA-7", run, "late_finish")     # the slow run itself, later
+    coord.record_failure(conn, "T7", "QA-7", run, "expired_claim")   # a duplicate takeover record
+    assert coord.failures_since(conn, "T7", start - timedelta(seconds=1)) == 1
+    assert conn.execute("SELECT kind FROM failed_attempts WHERE run_id = %s", (run,)).fetchone()[0] == "late_finish"
+
+
+def test_claim_state(conn):
+    assert coord.claim_state(conn, "T8") == "none"
+    run = uuid.uuid4()
+    coord.claim(conn, "T8", "QA-8", run, "a", timedelta(minutes=15))
+    assert coord.claim_state(conn, "T8") == "live"
+    conn.execute("UPDATE claims SET expires_at = now() - interval '1 second' WHERE ticket_id = 'T8'")
+    assert coord.claim_state(conn, "T8") == "expired"
+    coord.release(conn, "T8", run)
+    assert coord.claim_state(conn, "T8") == "none"
+
+
+def test_cutoff_alert_sent_once_per_window(conn):
+    window = coord.now()
+    assert coord.record_cutoff_alert(conn, "T9", "QA-9", window)
+    assert not coord.record_cutoff_alert(conn, "T9", "QA-9", window)
+    assert coord.record_cutoff_alert(conn, "T9", "QA-9", window + timedelta(minutes=5))

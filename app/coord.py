@@ -13,7 +13,7 @@ import psycopg
 
 
 def connect(conninfo: str) -> psycopg.Connection:
-    return psycopg.connect(conninfo, autocommit=True)
+    return psycopg.connect(conninfo, autocommit=True, connect_timeout=5)
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,21 @@ def holds_claim(conn, ticket_id: str, run_id: uuid.UUID) -> bool:
     return row is not None
 
 
+def claim_state(conn, ticket_id: str) -> str:
+    """'live', 'expired' (never released, past expiry: the run crashed or hung), or 'none' (released or never claimed)."""
+    row = conn.execute("""SELECT CASE WHEN released_at IS NOT NULL THEN 'none'
+                                      WHEN expires_at < now() THEN 'expired' ELSE 'live' END
+                          FROM claims WHERE ticket_id = %s""", (ticket_id,)).fetchone()
+    return row[0] if row else "none"
+
+
+def record_cutoff_alert(conn, ticket_id, ticket_key, window_start) -> bool:
+    """True the first time a ticket is reported as cut off in this status window."""
+    row = conn.execute("""INSERT INTO cutoff_alerts (ticket_id, ticket_key, window_start) VALUES (%s, %s, %s)
+                          ON CONFLICT DO NOTHING RETURNING 1""", (ticket_id, ticket_key, window_start)).fetchone()
+    return row is not None
+
+
 def release(conn, ticket_id: str, run_id: uuid.UUID) -> None:
     conn.execute("UPDATE claims SET released_at = now() WHERE ticket_id = %s AND run_id = %s AND released_at IS NULL",
                  (ticket_id, run_id))
@@ -82,7 +97,9 @@ def finish_run(conn, run_id, outcome: str) -> None:
 
 
 def record_failure(conn, ticket_id, ticket_key, run_id, kind: str) -> None:
-    conn.execute("INSERT INTO failed_attempts (ticket_id, ticket_key, run_id, kind) VALUES (%s, %s, %s, %s)",
+    """One failed attempt per run: a late finish replaces the expired claim recorded for the same run."""
+    conn.execute("""INSERT INTO failed_attempts (ticket_id, ticket_key, run_id, kind) VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (run_id) DO UPDATE SET kind = EXCLUDED.kind WHERE EXCLUDED.kind = 'late_finish'""",
                  (ticket_id, ticket_key, run_id, kind))
 
 

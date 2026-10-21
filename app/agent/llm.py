@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass
 
 log = logging.getLogger("agent.llm")
@@ -88,11 +89,24 @@ class ClaudeLLM:
 
 
 class StubLLM:
-    """Deterministic stand-in for tests: a minimal plan that passes every check."""
+    """Deterministic stand-in for tests: a minimal plan that passes every check.
+
+    Two hooks for the failure drills (see drills/run.py):
+      - "[drill:slow Ns]" in a story makes its generate or revise call take N
+        seconds, to simulate a hung or slow run.
+      - a story mentioning a pharmacist gets a critic blocker on every round,
+        since DemoCare has no pharmacist role, so the self-check cap is reached.
+    """
 
     def complete(self, request: Request) -> dict:
         if request.purpose == "critic":
+            if "pharmacist" in request.task.lower():
+                return {"findings": [{"check": "CR-3", "section": "actors",
+                                      "finding": "DemoCare has no pharmacist role (SK-010), so this actor can't exist."}]}
             return {"findings": []}
+        slow = re.search(r"\[drill:slow (\d+)s\]", request.task)
+        if slow and request.purpose in ("generate", "revise"):
+            time.sleep(int(slow.group(1)))
         answer = {
             "scope": "- **In scope:** the behavior described in the story.\n- **Out of scope:** everything else.\n"
                      "- **Compliance areas touched:** none",

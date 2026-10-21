@@ -1,4 +1,4 @@
-.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy test
+.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills test
 
 COMPOSE := docker compose
 
@@ -79,6 +79,14 @@ smoke-revise:
 ## smoke-redundancy: 11 copies of one webhook across both listener copies -> one run; one copy stopped -> nothing lost
 smoke-redundancy:
 	python3 tests/smoke/redundancy.py
+
+## drills: run every failure drill in order (stub model, short timings; about 10 minutes)
+drills:
+	python3 drills/run.py all
+
+## drill-<name>: one failure drill, e.g. make drill-kill-run (list: python3 drills/run.py)
+drill-%:
+	python3 drills/run.py $*
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:
