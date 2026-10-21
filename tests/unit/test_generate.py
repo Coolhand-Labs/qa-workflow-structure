@@ -1,0 +1,87 @@
+from app.agent import generate
+from app.agent.generate import generate_plan
+from app.jira_client import Ticket
+
+from test_plan import GOOD, STORY
+
+TICKET = Ticket(id="1", key="QA-9", summary="Cancel a visit", description=STORY, status="Generating")
+
+
+class ScriptedModel:
+    """Returns queued answers per purpose and records every request."""
+
+    def __init__(self, generate=None, fix=None, critic=None):
+        self.answers = {"generate": list(generate or []), "fix": list(fix or []), "critic": list(critic or [])}
+        self.requests = []
+
+    def complete(self, request):
+        self.requests.append(request)
+        return self.answers[request.purpose].pop(0)
+
+
+def plan(**changes):
+    return dict(GOOD, reviewer_notes="None", **changes)
+
+
+def blocker(section="actors"):
+    return {"findings": [{"check": "CR-3", "section": section, "finding": "Not a DemoCare role."}]}
+
+
+def test_clean_plan_in_one_iteration():
+    model = ScriptedModel(generate=[plan()], critic=[{"findings": []}])
+    result = generate_plan(TICKET, model)
+    assert result.iterations == 1 and not result.blockers and not result.missing_criteria
+
+
+def test_minor_findings_never_trigger_a_fix_round():
+    model = ScriptedModel(generate=[plan()], critic=[{"findings": [{"check": "CR-5", "section": "scenarios", "finding": "vague"}]}])
+    result = generate_plan(TICKET, model)
+    assert result.iterations == 1 and len(result.minors) == 1
+    assert [r.purpose for r in model.requests] == ["generate", "critic"]
+
+
+def test_fix_round_changes_only_flagged_sections():
+    fixed = plan(actors=GOOD["actors"], scope="CHANGED BY MODEL BUT NOT FLAGGED")
+    model = ScriptedModel(generate=[plan()], fix=[fixed], critic=[blocker("actors"), {"findings": []}])
+    result = generate_plan(TICKET, model)
+    assert result.iterations == 2 and not result.blockers
+    assert result.sections["scope"] == GOOD["scope"]
+
+
+def test_iteration_cap_posts_with_blockers():
+    model = ScriptedModel(generate=[plan()], fix=[plan(), plan()], critic=[blocker(), blocker(), blocker()])
+    result = generate_plan(TICKET, model, max_iterations=3)
+    assert result.iterations == 3 and [b.check for b in result.blockers] == ["CR-3"]
+    assert [r.purpose for r in model.requests].count("fix") == 2
+
+
+def test_time_budget_stops_before_another_round():
+    ticks = iter([0, 700, 700, 700])
+    model = ScriptedModel(generate=[plan()], critic=[blocker()])
+    result = generate_plan(TICKET, model, time_budget_s=600, clock=lambda: next(ticks))
+    assert result.iterations == 1 and result.blockers
+    assert "fix" not in [r.purpose for r in model.requests]
+
+
+def test_structural_failure_skips_critic_and_fixes():
+    broken = plan(scenarios=GOOD["scenarios"].replace("AC2", "slot"))
+    model = ScriptedModel(generate=[broken], fix=[plan()], critic=[{"findings": []}])
+    result = generate_plan(TICKET, model)
+    assert [r.purpose for r in model.requests] == ["generate", "fix", "critic"] and not result.blockers
+
+
+def test_missing_criteria_flagged_and_not_invented():
+    ticket = Ticket(id="2", key="QA-10", summary="Travel", description="As a patient I travel.", status="Generating")
+    model = ScriptedModel(generate=[plan(scenarios=GOOD["scenarios"].replace("AC1", "story").replace("AC2", "story"))],
+                          critic=[{"findings": []}])
+    result = generate_plan(ticket, model)
+    assert result.missing_criteria
+    assert "no acceptance criteria" in model.requests[0].task
+
+
+def test_reference_material_is_stable_and_complete():
+    first, second = generate.reference_material(), generate.reference_material()
+    assert first == second
+    for name in ("test-plan.md", "test-actors.md", "telemedicine-rules.md", "critic-checklist.md",
+                 "system-knowledge.md", "lessons.md", "example-reschedule-visit.md"):
+        assert name in first

@@ -1,9 +1,14 @@
-"""Settings for the listener and agent, read from the environment."""
+"""Settings for the listener and agent, read from the environment.
+
+Every timing value is configurable so the failure drills can shrink them
+(for example a 20-second claim expiry) and finish in minutes.
+"""
 
 import os
 import pathlib
 import socket
 from dataclasses import dataclass
+from datetime import timedelta
 
 
 @dataclass(frozen=True)
@@ -12,6 +17,13 @@ class Settings:
     jira_url: str
     state_dir: pathlib.Path
     instance_id: str
+    claim_expiry: timedelta
+    time_budget_s: float          # self-check time budget; always less than the claim expiry
+    max_iterations: int           # self-check iteration cap
+    failed_attempt_limit: int     # no more runs after this many failures in a status window
+    smtp_host: str
+    smtp_port: int
+    ops_email: str
 
     @property
     def webhook_secret(self) -> bytes:
@@ -23,9 +35,20 @@ class Settings:
 
 
 def load() -> Settings:
+    expiry = timedelta(seconds=float(os.environ.get("CLAIM_EXPIRY_SECONDS", 15 * 60)))
+    budget = float(os.environ.get("TIME_BUDGET_SECONDS", 10 * 60))
+    if budget >= expiry.total_seconds():
+        raise ValueError("TIME_BUDGET_SECONDS must be less than CLAIM_EXPIRY_SECONDS")
     return Settings(
         coord_db_url=os.environ["COORD_DB_URL"],
         jira_url=os.environ.get("JIRA_URL", "http://jira:8080"),
         state_dir=pathlib.Path(os.environ.get("STATE_DIR", "/state")),
         instance_id=os.environ.get("INSTANCE_ID") or socket.gethostname(),
+        claim_expiry=expiry,
+        time_budget_s=budget,
+        max_iterations=int(os.environ.get("MAX_ITERATIONS", 3)),
+        failed_attempt_limit=int(os.environ.get("FAILED_ATTEMPT_LIMIT", 3)),
+        smtp_host=os.environ.get("SMTP_HOST", "mail"),
+        smtp_port=int(os.environ.get("SMTP_PORT", 1025)),
+        ops_email=os.environ.get("OPS_EMAIL", "ops@example.com"),
     )

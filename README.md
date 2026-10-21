@@ -4,7 +4,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 The design is in [`qa_workflow_plan.md`](qa_workflow_plan.md).
 
-> **Status: Build stage 3 of 9 (demo content).** `make demo` starts every container, configures Jira and creates the sample story; two listener copies receive Jira's signed webhooks. The agent's templates, compliance rules, examples and memory are written, plus 12 seed stories. Claiming tickets and running the agent come in stage 4, so moving a story into test planning doesn't generate a plan yet.
+> **Status: Build stage 4 of 9 (happy path).** Use **Start Test Planning** on a story and, within seconds, the listener claims it and moves it to Generating. The agent writes a test plan, checks it, attaches it as version 1 and moves the story to In Review. **Pass Review** is recorded. **Fail Review** and revisions come in stage 5, and the poller that recovers missed webhooks in stage 7.
 
 ## Run it
 
@@ -33,8 +33,9 @@ Other commands:
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
 | `make down` | Stop everything and keep the data |
 | `make reset` | Stop everything and delete all data, back to a fresh first start |
-| `make test` | Unit tests, run inside the listener image |
+| `make test` | Unit tests, plus claim tests against the coordination database (20 concurrent claimers, exactly one winner) |
 | `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
+| `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Set `LLM_MODE=stub` to run it without the Claude API. |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
 
 ## Where things live
@@ -73,10 +74,14 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 
 | What | Where |
 | --- | --- |
-| Webhook endpoint: verifies the signature, then (from stage 4) claims the ticket and starts a run | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py) |
+| Webhook endpoint: verifies the signature, re-reads the ticket from Jira, and decides what to do | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py), [`app/listener/dispatch.py`](app/listener/dispatch.py) |
+| The claim: one conditional SQL statement, so only one run per ticket on any number of listener copies | [`app/coord.py`](app/coord.py) |
+| One agent run: generate, check the claim is still held, attach, comment, set fields, Submit for Review | [`app/agent/run.py`](app/agent/run.py) |
+| Generating and self-checking the plan: dependency-ordered generation, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |
+| The model call (Claude Opus 5.5, or a stub for tests) | [`app/agent/llm.py`](app/agent/llm.py) |
+| Every Jira read and write | [`app/jira_client/`](app/jira_client/) |
 | Coordination database schema: claims, runs, failed attempts, plan versions | [`app/db/migrations/`](app/db/migrations/) |
 | Load balancer in front of the two listener copies | [`deploy/load-balancer/nginx.conf`](deploy/load-balancer/nginx.conf) |
-| The generating agent | `app/agent/` (stage 4) |
 
 ### The containers
 
@@ -103,6 +108,14 @@ Ready for Development ◀──Pass Review── In Review ◀──Resubmit for
 ```
 
 People use Start Test Planning, Pass Review and Fail Review. Only members of the **Reviewers** project role (`reviewer` and `admin`) can use Pass Review and Fail Review, and Fail Review asks for a comment saying what to change. The listener and agent make the other three moves.
+
+## The agent and the Claude API
+
+- **Model:** Claude Opus 5.5 (`claude-opus-5-5`) with adaptive thinking at `high` effort, set by `AGENT_MODEL` and `AGENT_EFFORT` in `.env`.
+- **Calls per plan:** one generation call, then one critic call, plus one fix call and one more critic call per fix round. There are at most 3 iterations.
+- **Caching:** everything in `generator/` is sent as a cached prefix, so after the first run it's billed at the cache-read rate.
+- **Refusals:** requests opt into the API's default server-side refusal fallback (`fallbacks: "default"`), so a safety decline is retried on Anthropic's recommended fallback model instead of failing the run.
+- **No API key?** Set `LLM_MODE=stub` in `.env`. The agent then posts a canned placeholder plan, which is enough to see the Jira flow work.
 
 ## About the local Jira
 

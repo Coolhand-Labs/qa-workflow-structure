@@ -69,10 +69,19 @@ services:
       STATE_DIR: /state
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       COOLHAND_API_KEY: ${COOLHAND_API_KEY:-}
+      LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
+      AGENT_MODEL: ${AGENT_MODEL:-claude-opus-5-5}
+      AGENT_EFFORT: ${AGENT_EFFORT:-high}
+      CLAIM_EXPIRY_SECONDS: ${CLAIM_EXPIRY_SECONDS:-900}
+      TIME_BUDGET_SECONDS: ${TIME_BUDGET_SECONDS:-600}
+      MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
+      FAILED_ATTEMPT_LIMIT: ${FAILED_ATTEMPT_LIMIT:-3}
+      OPS_EMAIL: ${OPS_EMAIL:-ops@example.com}
       SMTP_HOST: mail
       SMTP_PORT: "1025"
     volumes:
       - ./.state:/state:ro
+      - ./generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 5s

@@ -16,9 +16,15 @@ from contextlib import asynccontextmanager
 import psycopg
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from concurrent.futures import ThreadPoolExecutor
 
 from app import config
+from app.agent import llm as llm_module
 from app.db.migrate import migrate
+from app.jira_client import JiraError
+from app.listener.dispatch import Context, handle_change
 from app.listener.webhook import parse_event, signature_valid
 
 
@@ -35,6 +41,7 @@ logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 log = logging.getLogger("listener")
 
 settings = config.load()
+context = Context(settings=settings, llm=llm_module.from_env(), executor=ThreadPoolExecutor(max_workers=4))
 
 
 @asynccontextmanager
@@ -62,12 +69,20 @@ async def jira_webhook(request: Request):
         return Response(status_code=401)
 
     event = parse_event(body)
-    log.info("webhook", extra={"fields": {
-        "instance": settings.instance_id, "event": event.event, "ticket": event.ticket_key,
-        "status": event.status, "status_change": event.status_change,
-    }})
-    # Stage 4: claim the ticket and start a run when it entered Ready for
-    # Test Planning, Generating or Revising.
+    fields = {"instance": settings.instance_id, "event": event.event, "ticket": event.ticket_key,
+              "status": event.status, "status_change": event.status_change}
+    # Only status changes (and new tickets) can mean work; field edits, such as
+    # the agent's own updates, can't.
+    if event.ticket_id and (event.status_change or event.event == "jira:issue_created"):
+        try:
+            # Jira and database calls block, so keep them off the event loop.
+            fields["action"] = await run_in_threadpool(handle_change, context, event.ticket_id, event.status_change)
+        except (JiraError, psycopg.Error) as err:
+            # The poller picks the ticket up later; don't make Jira retry.
+            fields["action"] = f"error: {err}"
+            log.error("webhook handling failed", extra={"fields": fields})
+            return Response(status_code=204)
+    log.info("webhook", extra={"fields": fields})
     return Response(status_code=204)
 
 

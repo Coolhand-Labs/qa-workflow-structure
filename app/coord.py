@@ -1,0 +1,116 @@
+"""Coordination database operations: claims, runs, failed attempts, plan versions.
+
+The claim is the lock that keeps two runs from working the same ticket, on
+any number of listener copies. It is one conditional statement, so
+Postgres guarantees exactly one winner. See "Atomic claim" in the plan.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+
+
+def connect(conninfo: str) -> psycopg.Connection:
+    return psycopg.connect(conninfo, autocommit=True)
+
+
+@dataclass(frozen=True)
+class ClaimResult:
+    won: bool
+    took_over_expired_run: uuid.UUID | None = None  # a run that crashed or hung and never released
+
+
+CLAIM_SQL = """
+WITH previous AS (
+    SELECT run_id, released_at FROM claims WHERE ticket_id = %(ticket_id)s
+),
+claimed AS (
+    INSERT INTO claims (ticket_id, ticket_key, run_id, claimed_by, claimed_at, expires_at)
+    VALUES (%(ticket_id)s, %(ticket_key)s, %(run_id)s, %(instance)s, now(), now() + %(expiry)s)
+    ON CONFLICT (ticket_id) DO UPDATE
+        SET ticket_key = EXCLUDED.ticket_key, run_id = EXCLUDED.run_id, claimed_by = EXCLUDED.claimed_by,
+            claimed_at = EXCLUDED.claimed_at, expires_at = EXCLUDED.expires_at, released_at = NULL
+        WHERE claims.released_at IS NOT NULL OR claims.expires_at < now()
+    RETURNING run_id
+)
+SELECT (SELECT run_id FROM claimed), (SELECT run_id FROM previous), (SELECT released_at FROM previous)
+"""
+
+
+def claim(conn, ticket_id: str, ticket_key: str, run_id: uuid.UUID, instance: str, expiry: timedelta) -> ClaimResult:
+    """Claim a ticket if nobody holds a live claim on it.
+
+    Takes over a claim that was released or has expired. Taking over an
+    expired, unreleased claim records an expired-claim failure for the run
+    that held it.
+    """
+    won, previous_run, previous_released = conn.execute(CLAIM_SQL, {
+        "ticket_id": ticket_id, "ticket_key": ticket_key, "run_id": run_id,
+        "instance": instance, "expiry": expiry,
+    }).fetchone()
+    if won is None:
+        return ClaimResult(won=False)
+    if previous_run is not None and previous_released is None:
+        record_failure(conn, ticket_id, ticket_key, previous_run, "expired_claim")
+        conn.execute("UPDATE runs SET outcome = 'expired' WHERE run_id = %s AND finished_at IS NULL", (previous_run,))
+        return ClaimResult(won=True, took_over_expired_run=previous_run)
+    return ClaimResult(won=True)
+
+
+def holds_claim(conn, ticket_id: str, run_id: uuid.UUID) -> bool:
+    """True while this run still owns the ticket. Checked before every write to Jira."""
+    row = conn.execute("SELECT 1 FROM claims WHERE ticket_id = %s AND run_id = %s AND released_at IS NULL",
+                       (ticket_id, run_id)).fetchone()
+    return row is not None
+
+
+def release(conn, ticket_id: str, run_id: uuid.UUID) -> None:
+    conn.execute("UPDATE claims SET released_at = now() WHERE ticket_id = %s AND run_id = %s AND released_at IS NULL",
+                 (ticket_id, run_id))
+
+
+def start_run(conn, run_id, ticket_id, ticket_key, mode, trigger, status_entered_at, instance) -> None:
+    conn.execute("""INSERT INTO runs (run_id, ticket_id, ticket_key, mode, trigger, status_entered_at, claimed_by, claimed_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, now())""",
+                 (run_id, ticket_id, ticket_key, mode, trigger, status_entered_at, instance))
+
+
+def finish_run(conn, run_id, outcome: str) -> None:
+    conn.execute("UPDATE runs SET finished_at = now(), outcome = %s WHERE run_id = %s", (outcome, run_id))
+
+
+def record_failure(conn, ticket_id, ticket_key, run_id, kind: str) -> None:
+    conn.execute("INSERT INTO failed_attempts (ticket_id, ticket_key, run_id, kind) VALUES (%s, %s, %s, %s)",
+                 (ticket_id, ticket_key, run_id, kind))
+
+
+def failures_since(conn, ticket_id: str, since: datetime) -> int:
+    """Failed attempts in the current status window (since the ticket entered its status)."""
+    return conn.execute("SELECT count(*) FROM failed_attempts WHERE ticket_id = %s AND occurred_at >= %s",
+                        (ticket_id, since)).fetchone()[0]
+
+
+def next_plan_version(conn, ticket_id: str) -> int:
+    return conn.execute("SELECT coalesce(max(version), 0) + 1 FROM plan_versions WHERE ticket_id = %s",
+                        (ticket_id,)).fetchone()[0]
+
+
+def record_plan_version(conn, ticket_id, ticket_key, version, run_id, attachment_id) -> None:
+    conn.execute("""INSERT INTO plan_versions (ticket_id, ticket_key, version, run_id, attachment_id)
+                    VALUES (%s, %s, %s, %s, %s)""", (ticket_id, ticket_key, version, run_id, attachment_id))
+
+
+def record_review(conn, ticket_id: str, outcome: str) -> int | None:
+    """Record pass or fail on the latest plan version that has no outcome yet; returns its version."""
+    row = conn.execute("""UPDATE plan_versions SET review_outcome = %s, reviewed_at = now()
+                          WHERE ticket_id = %s AND version = (
+                              SELECT max(version) FROM plan_versions WHERE ticket_id = %s)
+                            AND review_outcome IS NULL
+                          RETURNING version""", (outcome, ticket_id, ticket_id)).fetchone()
+    return row[0] if row else None
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)

@@ -1,4 +1,4 @@
-.PHONY: demo down reset restart-jira bootstrap story logs smoke-jira smoke-stack test
+.PHONY: demo down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy test
 
 COMPOSE := docker compose
 
@@ -39,16 +39,21 @@ reset:
 logs:
 	$(COMPOSE) logs -f jira
 
-## test: unit tests, in the listener image (no Jira needed)
+## test: unit tests, plus claim tests against the coordination database (no Jira needed)
 test:
 	$(COMPOSE) build listener-app
-	$(COMPOSE) run --rm --no-deps -T -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
+	$(COMPOSE) up -d --wait coord-db
+	$(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
 		-v ./stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint sh listener-app \
-		-c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q tests/unit"
+		-c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"
 
 ## smoke-stack: check the running stack: listener copies, schema, signed webhooks through the load balancer
 smoke-stack:
 	python3 tests/smoke/stack_smoke.py
+
+## smoke-happy: story -> plan v1 -> In Review -> Pass Review, end to end (STORY_FILE=... to pick a story)
+smoke-happy:
+	python3 tests/smoke/happy_path.py
 
 ## smoke-jira: check the Jira configuration end to end (needs python3 on the host)
 smoke-jira:
