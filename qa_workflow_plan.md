@@ -1,4 +1,4 @@
-# QA Test Plan Automation — Jira Workflow Plan
+# QA Test Plan Generation — Jira Workflow Plan
 
 Oct 13, 2026 · @Keith Weinberg · Updated Oct 21, 2026
 
@@ -14,7 +14,7 @@ The system has three layers that work together:
 
 ## Scope and assumptions
 
-- **Demonstration system.** This build demonstrates Jira-triggered agent automation. It is not a production deployment. Where production would differ (for example a managed database), the plan says so.
+- **Demonstration system.** This build demonstrates using Jira to generate test plans automatically and reliably: every story moved into test planning gets a plan, none are lost or done twice, and failures recover on their own. It is not a production deployment. Where production would differ (for example a managed database), the plan says so.
 - **Self-contained, one command.** Someone clones this repository and runs one command to get a running Jira and the full system, with a sample story ready to go (see Demo deployment).
 - **Writes plans only.** The system generates and revises test plans. It does not run them: creating test actors, executing scenarios and tearing down are described *in* the plan for whoever runs it later, and nothing in this system performs them.
 - **No PHI or PII.** By rule, demo tickets, comments, test actors and data contain no protected health information or personally identifiable information. Every actor is fictional. Telemedicine compliance rules serve only as a source of test scenarios.
@@ -38,7 +38,7 @@ Two statuses sit at either end and are not part of this workflow: **Backlog** (b
 
 Each status change fires the next step:
 
-- Entering **Ready for Test Planning** fires a Jira Automation rule that immediately moves the story to **Generating**. Entering Generating is what triggers the agent (see Triggering and recovery). This keeps the trigger points symmetric: the agent always starts on entering a status where it does the work (Generating or Revising).
+- Entering **Ready for Test Planning** sends a webhook to the listener. The listener claims the ticket, runs Begin Generation to move it to **Generating**, and starts a generate run (see Triggering and recovery). This takes about 3 seconds. We don't use Jira Automation for this move: in the spike it took about 30 seconds, and it is one more Jira feature to configure without making generation any more reliable.
 - When generation completes, the agent moves the story to **In Review**.
 - The reviewer picks a transition: **Pass Review** moves the story to **Ready for Development**; **Fail Review** moves it to **Revising**.
 - Entering **Revising** re-triggers the agent — this time with the review comments as input — and it sends the story back to **In Review**.
@@ -52,8 +52,8 @@ Each row is one transition: the statuses it connects, what fires it, any conditi
 
 | Transition | From → To | Trigger | Condition | What happens next |
 | --- | --- | --- | --- | --- |
-| Start Test Planning | Backlog → Ready for Test Planning | Manual, by QA or automation when story is refined | None. Missing acceptance criteria are flagged by the agent, not blocked (see Gather context) | Jira Automation fires Begin Generation |
-| Begin Generation | Ready for Test Planning → Generating | Auto, Jira Automation rule on entering Ready for Test Planning | None | Webhook to the listener, which claims the ticket and starts a generate run |
+| Start Test Planning | Backlog → Ready for Test Planning | Manual, by QA or automation when story is refined | None. Missing acceptance criteria are flagged by the agent, not blocked (see Gather context) | Webhook to the listener, which claims the ticket and runs Begin Generation |
+| Begin Generation | Ready for Test Planning → Generating | Auto, made by the listener right after claiming the ticket | The listener holds the claim | The listener starts a generate run under the same claim. The webhook for entering Generating arrives too, but the live claim means it is ignored |
 | Submit for Review | Generating → In Review | Auto, made by the agent when it posts the plan | Plan version 1 attached | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
 | Pass Review | In Review → Ready for Development | Manual, reviewer approves | Reviewer role | Webhook to the listener, which records the pass in `plan_versions` and reports it to Coolhand |
 | Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role; a comment is required on the transition screen | Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
@@ -217,10 +217,10 @@ The agent is not a persistent process that watches Jira. It is a function that r
 
 Belt and suspenders: webhooks give speed, polling guarantees no ticket is stranded, and a claim with an expiry keeps agents from clashing. The listener and poller can run on several servers for redundancy, so every coordination decision goes through a shared Postgres database rather than local memory or Jira fields.
 
-- **Webhooks (primary)** — a status change into Generating or Revising fires a webhook, which starts generation or revision right away. Pass Review and Fail Review also fire webhooks so the listener can record outcomes. Jira may deliver the same webhook more than once, and with several servers behind a load balancer the copies can land on different servers. The claim (below) makes this harmless.
+- **Webhooks (primary)** — a status change into Ready for Test Planning, Generating or Revising fires a webhook. If the ticket has no live claim, the listener claims it and starts work right away: from Ready for Test Planning it first runs Begin Generation, then a generate run; from Generating (for example, a ticket someone moved there by hand) it starts a generate run; from Revising it starts a revise run. Pass Review and Fail Review also fire webhooks so the listener can record outcomes. Jira may deliver the same webhook more than once, and with several servers behind a load balancer the copies can land on different servers. The claim (below) makes this harmless.
 - **Claim on start, release on stop** — before starting a run, a server claims the ticket in Postgres. When the run finishes, it releases the claim. A ticket with a live claim is skipped by every other server, so no duplicate work.
 - **Claim expiry** — configurable, 15 minutes by default. A claim that is older than the expiry and was never released is treated as abandoned: the previous run is assumed to have crashed or hung, and a new run may take over.
-- **Poller (safety net)** — runs on a slower schedule with two independent, configurable settings, each 15 minutes by default. State age: how long a ticket must sit unclaimed in Generating or Revising before the poller works it. Claim expiry: as above. Keeping these separate lets polling be the only mechanism in a deployment that can't or won't use webhooks, by lowering the state age.
+- **Poller (safety net)** — runs on a slower schedule with two independent, configurable settings, each 15 minutes by default. State age: how long a ticket must sit unclaimed in Ready for Test Planning, Generating or Revising before the poller works it, using the same steps as the webhook path. Claim expiry: as above. Keeping these separate lets polling be the only mechanism in a deployment that can't or won't use webhooks, by lowering the state age.
 - **One poller at a time** — every server runs the poller schedule, but each poll first takes a Postgres advisory lock. A server that can't get the lock skips that cycle. This prevents duplicate sweeps and duplicate TechOps alerts.
 - **TechOps alert** — each poll that finds stuck tickets sends a monitoring email to a TechOps contact with the count of tickets found stuck because of agent slowness or failure.
 
@@ -261,7 +261,7 @@ The ideal deployment is a self-contained demo: clone the repository, run one com
 1. Checks `.env` for the required keys and stops with a clear message if one is missing. `ANTHROPIC_API_KEY` is required. `COOLHAND_API_KEY` is optional; without it the improvement layer is off.
 2. Starts every container (see Containers below).
 3. Waits for Jira to finish starting. A first start takes about 3 minutes; the command shows progress instead of looking hung.
-4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the Jira Automation rule (imported, then enabled), the webhooks pointing at the listener, the agent's service account with its personal access token, and a reviewer account. This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
+4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the webhooks pointing at the listener, the agent's service account with its personal access token, and a reviewer account. This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
 5. Creates **one sample story** in **Backlog**, with acceptance criteria and fictional content. It is deliberately not moved into test planning, so the person running the demo can use Start Test Planning themselves and watch the trigger fire.
 6. Prints the URLs and demo logins: Jira, the mail viewer, and the listener's health page.
 
@@ -292,7 +292,6 @@ Jira and the listeners share a Docker network, so webhooks go straight from Jira
 - **Licensing uses Atlassian's developer "timebomb" license.** Atlassian publishes a 10-user Jira Software Data Center key for development and testing. Its expiry is stored as a duration (3 hours), not a date, and the 3 hours count from each Jira start. A restart gives a fresh 3 hours, so the demo has no hard session limit as long as Jira is restarted every few hours.
 - **The key is not committed to the repository.** The key's own text says "not for production use… do not distribute this to customers." The bootstrap step fetches it from Atlassian's developer page when it runs, or the person running the demo pastes it into `.env`.
 - **Demo-only security settings.** Jira 11 enforces two-step verification on password logins, disables basic auth, and asks admins to re-enter their password (WebSudo) for admin APIs. The demo starts Jira with two documented JVM flags, `-Datlassian.authentication.legacy.mode=true` and `-Djira.websudo.is.disabled=true`, so that bootstrap can log in once and create a personal access token. After that, the listener and agent use only that token (bearer auth). The README states that these settings are for a local demo only.
-- **Jira Automation is included.** Automation for Jira 11.3.12 is bundled, so the Begin Generation rule needs no extra app.
 - **Memory.** Jira needs about 2 GB on its own. The spike ran comfortably with Docker Desktop set to 8 GB.
 - **Fallback if local Jira stops working.** A "bring your own Jira Cloud" mode: the person running the demo provides a free Jira Cloud site and API token, the setup step configures it through the Cloud REST API, and the listener runs in poller-only mode because Jira Cloud can't reach a laptop without a tunnel. The spike showed it isn't needed now, so this is a fallback only, not part of the first build.
 
@@ -312,13 +311,9 @@ A throwaway spike, run outside the repository, proved that every piece of Jira s
 | Workflow with the six transitions | Works. No REST endpoint for this either | Admin form that imports workflow XML (`ImportWorkflowFromXml`). The XML lives in `jira/workflow/`, so the README points at a readable file |
 | Workflow scheme | Works | Created over REST; attached to the project with the 2-step admin form |
 | Webhooks | Works. Delivered to a listener stub on the Docker network within about 3 seconds, with the status change (from and to) in the payload | REST at `/rest/jira-webhook/1.0/webhooks`. The older `/rest/webhooks/1.0/webhook` path returns 404 on Jira 11 |
-| Automation rule (Begin Generation) | Works, with three caveats (below) | REST import at `/rest/cb-automation/latest/project/GLOBAL/rule/import`, then enabled with a PUT to `…/rule/{id}` |
+| Automation rule | Works, but **not used** (see below) | REST import at `/rest/cb-automation/latest/project/GLOBAL/rule/import`, then enabled with a PUT to `…/rule/{id}` |
 
-**Automation caveats found in the spike:**
-
-- Imported rules start **disabled** and must be enabled with a second call.
-- Statuses in the rule must be matched **by ID**. Matching by name was accepted but never fired.
-- The rule runs from an asynchronous queue. Start Test Planning → Generating took **32–33 seconds** every time. See the open question on Begin Generation latency.
+**Why the demo doesn't use Jira Automation.** The spike tested an Automation rule for Begin Generation. It worked, but imported rules start disabled and need a second call, statuses must be matched by ID (matching by name was accepted but never fired), and the rule ran from an asynchronous queue that took 32–33 seconds every time. The listener makes the same move in about 3 seconds, with nothing extra to configure in Jira.
 
 **Not verified:** what Jira does when the license actually expires (read-only mode, or whether REST writes and webhooks stop). The only Jira key lasts 3 hours, and the 60-second keys are app licenses, not Jira licenses. Mitigation: the listener checks the license expiry through REST, warns 15 minutes before it, and `make restart-jira` restarts Jira for a fresh 3 hours.
 
@@ -334,7 +329,6 @@ docker-compose.yml
 
 jira/                      everything that lives in Jira: the triggers
   workflow/                statuses, transitions, screens (Begin Generation, Pass Review, …)
-  automation/              the Jira Automation rule: Ready for Test Planning → Generating
   webhooks/                which events call the listener, and its URL
   fields/                  custom field definitions
   bootstrap/               first-start setup scripts that apply all of the above
@@ -365,7 +359,7 @@ tests/
 
 - prerequisites, and the one command to run
 - what to click: open the sample story, use Start Test Planning, watch it move through Generating to In Review, then use Pass Review or Fail Review
-- where the Jira triggers are defined (`jira/workflow/`, `jira/automation/`, `jira/webhooks/`) and where they are handled in code (`app/listener/`)
+- where the Jira triggers are defined (`jira/workflow/`, `jira/webhooks/`) and where they are handled in code (`app/listener/`)
 - where the generating agent lives (`app/agent/`) and the templates it fills (`generator/templates/`)
 - how to write and submit a new story
 - how to connect Coolhand, which is optional
@@ -375,7 +369,7 @@ tests/
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
 
-1. **Jira bootstrap.** The spike is done (see Bootstrap spike results). This stage turns its throwaway scripts into the real, idempotent bootstrap in `jira/bootstrap/`, with the workflow XML, Automation rule and webhook definitions as readable files in `jira/`.
+1. **Jira bootstrap.** The spike is done (see Bootstrap spike results). This stage turns its throwaway scripts into the real, idempotent bootstrap in `jira/bootstrap/`, with the workflow XML and webhook definitions as readable files in `jira/`.
 2. **Compose skeleton.** All containers, `make demo`, the sample story in Backlog, and the coordination database schema.
 3. **Demo content and seed stories.** Write the templates, compliance rules, criteria, example plans and memory seed notes (see Demo content). Write 10 to 15 fictional stories in `stories/`, with no PHI or PII: some with acceptance criteria and some without, some touching compliance areas (consent, provider licensing by state, data handling) and some not. That variety exercises scoping and the missing-acceptance-criteria flag. Only the one sample story is loaded by default; the rest are added with `make story`.
 4. **Happy path.** Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. One listener copy first.
@@ -395,7 +389,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 
 ## Success criteria
 
-This is a demo of Jira-triggered automation, so success means it is easy to run, and the triggering and recovery behave correctly and visibly. Plan quality and the improvement loop are supporting evidence. Every metric can be computed from the coordination database (`claims`, `failed_attempts`, `plan_versions`) and Jira status history. No separate analytics system is needed.
+This demo shows that Jira can drive test plan generation reliably, so success means it is easy to run, every ticket gets exactly one run at a time, and recovery behaves correctly and visibly. Plan quality and the improvement loop are supporting evidence. Every metric can be computed from the coordination database (`claims`, `failed_attempts`, `plan_versions`) and Jira status history. No separate analytics system is needed.
 
 **Runs from a fresh clone (must pass).**
 
@@ -409,8 +403,8 @@ This is a demo of Jira-triggered automation, so success means it is easy to run,
 
 | Metric | Target | Source |
 | --- | --- | --- |
-| Tickets entering Generating or Revising that get a run | 100%, none stranded | Jira status history vs. `claims` |
-| Time from status change to run start, via webhook | p95 under 30 seconds | Jira status history vs. `claims.claimed_at` |
+| Tickets entering Ready for Test Planning or Revising that get a run | 100%, none stranded | Jira status history vs. `claims` |
+| Time from Start Test Planning or Fail Review to run start, via webhook | p95 under 10 seconds | Jira status history vs. `claims.claimed_at` |
 | Time to pickup with webhooks off (poller only) | Within state age plus one poll interval | Same |
 | Duplicate concurrent runs on one ticket | 0 | `claims` history |
 | Runs finishing within the time budget | p95 under 10 minutes | `claims` (claimed to released) |
@@ -430,10 +424,9 @@ This is a demo of Jira-triggered automation, so success means it is easy to run,
 
 ## Open questions
 
-- **Begin Generation latency (decision needed).** The Jira Automation rule adds about 30 seconds between Start Test Planning and Generating. Options: keep the Automation rule and accept the wait (it shows a native Jira trigger, and the demo script can explain the pause), or have the listener make the Ready for Test Planning → Generating move itself when the webhook arrives (about 3 seconds, one less Jira feature to configure). The success metric is measured from entering Generating, so it isn't affected either way.
 - **License expiry behavior.** What Jira does when the 3-hour license runs out was not verified (see Bootstrap spike results). The warning and `make restart-jira` cover it in practice.
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
-- **Required comment on Fail Review.** Check whether Jira Data Center can natively require a comment on a transition screen, or whether it needs a Jira Automation rule or a Marketplace app. The revise run's no-feedback fallback covers us either way.
+- **Required comment on Fail Review.** Check whether Jira Data Center can natively require a comment on a transition screen, or whether it needs a Marketplace app. The revise run's no-feedback fallback covers us either way.
 - **Coolhand.** See the open questions under Improvement layer.
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 

@@ -6,7 +6,7 @@ We are refining `qa_workflow_plan.md`. Only research and edit the plan and conte
 
 ## What this project is
 
-A self-contained demo of Jira-triggered AI automation: moving a QA user story into test planning triggers an agent that writes a test plan, a reviewer passes or fails it in Jira, and failures trigger a revision using the review comments. Coolhand Labs (third-party, coolhandlabs.com) observes traces, feedback and outcomes and proposes generator improvements as PRs. `qa_workflow_plan.md` is the source of truth for the design.
+A self-contained demo of using Jira to generate test plans automatically and reliably. The point is reliability (every story gets a plan, nothing is lost or duplicated, failures recover), not showing off Jira's own Automation feature, which we don't use. Moving a QA user story into test planning sends a webhook to our listener, which starts an agent that writes a test plan; a reviewer passes or fails it in Jira, and failures trigger a revision using the review comments. Coolhand Labs (third-party, coolhandlabs.com) observes traces, feedback and outcomes and proposes generator improvements as PRs. `qa_workflow_plan.md` is the source of truth for the design.
 
 ## Ground rules from the plan
 
