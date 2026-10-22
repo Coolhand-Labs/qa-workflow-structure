@@ -13,7 +13,7 @@ this file only through a pull request (see "Generator memory" in the plan).
 ## Subsystems
 
 ### SK-001 The seven subsystems
-- **Fact:** DemoCare has seven subsystems: **Accounts** (patients, guardians, consent), **Provider Directory** (specialties, licenses, credentialing), **Scheduling** (availability, booking, rebooking), **Video Visit** (waiting room, call, recording), **E-Prescribing** (prescriptions, pharmacies), **Billing** (insurance eligibility, self-pay, claims) and **Ops Console** (queues, access log, admin).
+- **Fact:** DemoCare has seven subsystems: **Accounts** (patients, guardians, consent), **Provider Directory** (specialties, licenses, credentialing), **Scheduling** (availability, scheduled and on-demand consultations, rebooking), **Video Visit** (waiting room, call, recording), **E-Prescribing** (prescriptions, pharmacies), **Billing** (insurance carriers and eligibility, self-pay, claims) and **Ops Console** (queues, access log, admin).
 - **Why:** Preconditions must name the subsystems a plan needs; anything else isn't real.
 - **Tags:** all
 - **Source:** seed
@@ -64,6 +64,12 @@ this file only through a pull request (see "Generator memory" in the plan).
 - **Tags:** scheduling, licensing
 - **Source:** seed
 
+### SK-023 Two kinds of consultation
+- **Fact:** DemoCare has two kinds of consultation. A **scheduled consultation** books a set time slot with a provider. An **on-demand consult** doesn't book a time: the patient waits for the next available free consultation slot.
+- **Why:** Each scenario must say which kind it uses. Slot, hold and time-zone checks belong to scheduled consultations; on-demand consults need waiting and next-free-slot checks.
+- **Tags:** scheduling, video-visit
+- **Source:** product owner, Oct 22, 2026
+
 ## Video Visit
 
 ### SK-030 Start-of-visit checks
@@ -99,6 +105,12 @@ this file only through a pull request (see "Generator memory" in the plan).
 - **Why:** A common wrong assumption is that lapsed insurance blocks booking.
 - **Tags:** billing, scheduling
 - **Source:** seed
+
+### SK-051 Insurance carriers
+- **Fact:** An insured patient's coverage names a **carrier** (the insurance company, for example Aetna), a plan type and a member ID. The carrier is part of specifying a patient, and carriers can be handled differently.
+- **Why:** When a story or reviewer names a carrier, or says carriers are handled differently, the actors need the carrier as an attribute and the scenarios need a patient per carrier. If what differs isn't described, ask in Reviewer notes rather than guess.
+- **Tags:** billing, scheduling
+- **Source:** product owner, Oct 22, 2026
 
 ## Ops Console
 

@@ -117,6 +117,21 @@ def test_revise_mode_runs_the_same_self_check():
     assert [r.purpose for r in model.requests] == ["revise", "critic", "fix", "critic"] and not result.blockers
 
 
+def test_critic_and_fix_rounds_see_the_review_comments():
+    # A reviewer asking for an Aetna patient adds a requirement the story doesn't have.
+    model = ScriptedModel(fix=[plan()], critic=[blocker(), {"findings": []}])
+    model.answers["revise"] = [revised()]
+    generate_plan(TICKET, model, revision=revision(("One patient needs Aetna insurance.",)))
+    for request in model.requests[1:]:
+        assert "One patient needs Aetna insurance." in request.task, request.purpose
+
+
+def test_generate_mode_checks_against_the_story_only():
+    model = ScriptedModel(generate=[plan()], critic=[{"findings": []}])
+    generate_plan(TICKET, model)
+    assert "Review comments" not in model.requests[1].task
+
+
 def with_id(answer, request_id):
     return dict(answer, _request_id=request_id)
 

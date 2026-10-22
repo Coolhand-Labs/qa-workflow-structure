@@ -193,6 +193,8 @@ Self-validation is two passes, run inside the Generating or Revising status — 
 - **Structural checks** — objective and cheap: every section filled, every acceptance criterion maps to at least one scenario, every actor referenced is defined and torn down.
 - **Substantive critic pass** — a fresh-eyes review of quality: are the scenarios meaningful, do they cover edge cases and negative paths, is the test data realistic for the story.
 
+In a revise run, the critic and the fix rounds get every review comment so far along with the story. Reviewers add requirements in comments (for example "one patient has Aetna insurance"), and a plan that follows them must not be judged against the story alone. (Before Oct 22, 2026 the critic saw only the story and kept stripping out reviewer-requested details as unsupported.)
+
 If either pass finds gaps, the agent loops back and revises before posting. A clean plan posts to the ticket and moves it to In Review, where the reviewer (human, or later a review agent) is the second level of review.
 
 #### Bounding the loop
@@ -493,6 +495,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **Jira Cloud Free-plan validators.** A third-party source says the Free plan doesn't allow workflow conditions or validators. This is unconfirmed. If it's true, the comment-required validator on Fail Review won't work on Free. The no-feedback fallback in Feedback source covers it either way.
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
 - **Required comment on Fail Review.** Fail Review now has a comment screen, but the comment is optional. Whether Jira Data Center can natively *require* it, or needs a Marketplace app, is still unchecked. The revise run's no-feedback fallback covers us either way.
+- **Who enforces no PHI/PII.** Decided by the product owner (Oct 22, 2026): keeping PHI and PII out is an operating rule for the people using Jira, and the system should not enforce it. Values people give, such as carrier names and member IDs, must reach the plan unchanged. Not yet done: removing the agent's ST-6 fake-data check (`app/agent/plan.py`, the critic checklist) and the "never use real personal data" lines in the generator and critic prompts, because the change needs explicit sign-off first. The fake-data conventions still apply to values the agent makes up and to the demo content we write (`tests/unit/test_demo_content.py`).
 - **Coolhand.** See the open questions under Improvement layer.
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 

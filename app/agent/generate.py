@@ -84,8 +84,7 @@ CRITIC_SCHEMA = {
 
 GENERATOR_SYSTEM = """You write test plans for DemoCare, a fictional telemedicine platform. Each plan is for one Jira user story and will be read by a QA reviewer and run later by a tester.
 
-Work from the reference material that follows: the test plan template, the test actor rules, the telemedicine compliance rules, the critic checklist your plan will be judged against, example plans that show what good looks like, and system knowledge about DemoCare. Facts about DemoCare come only from that material; if something isn't described there, it doesn't exist in DemoCare.
-
+Work from the reference material that follows: the test plan template, the test actor rules, the telemedicine compliance rules, the critic checklist your plan will be judged against, example plans that show what good looks like, and system knowledge about DemoCare. Facts about DemoCare come from that material and from the story and its review comments; if none of them describe something, it doesn't exist in DemoCare.
 Write the sections in this order, because each one feeds the next: Scope, then Scenarios, then Preconditions, then Test actors and data, then Teardown.
 - Scope decides everything else. Name the compliance areas the story touches, and only those; a story that doesn't touch an area gets no scenarios for it.
 - Scenarios cover every acceptance criterion by its number (AC1, AC2, ...) on a **Covers:** line, and every in-scope compliance rule by its ID. Include negative and edge paths. List the actors each scenario uses on an **Actors:** line, using exactly the names from the actors table, separated by commas.
@@ -97,8 +96,7 @@ Return each section's body as Markdown without its heading. All data is fictiona
 
 CRITIC_SYSTEM = """You review test plans for DemoCare, a fictional telemedicine platform, before a human reviewer sees them. You did not write the plan; judge it with fresh eyes.
 
-Apply only the critic checks CR-1 to CR-5 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem not described there doesn't exist.
-
+Apply only the critic checks CR-1 to CR-5 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, its review comments, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem none of them describe doesn't exist.
 Report only real problems, each tied to one check and the section that needs to change. If the plan is good, return no findings."""
 
 
@@ -167,6 +165,20 @@ def revision_task(task, revision: Revision) -> str:
     return "\n".join(lines)
 
 
+def review_context(task, revision: Revision | None) -> str:
+    """The story plus every review comment so far, for the critic and fix rounds in revise mode.
+
+    Reviewers add requirements in comments (an insurer, a second patient), so
+    a plan that follows them must not be judged against the story alone.
+    """
+    if revision is None:
+        return task
+    comments = [c for round_ in revision.earlier_rounds for c in round_.comments] + list(revision.comments)
+    lines = [task, "", "Review comments on earlier versions of this plan. They are requirements just like the story:"]
+    lines += [f'<review_comment author="{c.author}">\n{c.body.strip()}\n</review_comment>' for c in comments]
+    return "\n".join(lines)
+
+
 def ask(model, request) -> tuple[dict, str | None]:
     answer = model.complete(request)
     return answer, answer.pop("_request_id", None)
@@ -187,12 +199,13 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
             "revise", GENERATOR_SYSTEM, reference, revision_task(task, revision), REVISION_SCHEMA))
         responses = answer.pop("responses")
         sections = answer
+    check_task = review_context(task, revision)
     minors: list[Finding] = []
     for iteration in range(1, max_iterations + 1):
         blockers = structural_findings(sections, criteria)
         if not blockers:
             critic, _ = ask(model, llm_module.Request(
-                "critic", CRITIC_SYSTEM, reference, f"{task}\n\nThe plan to review:\n\n{plan_text(sections)}", CRITIC_SCHEMA))
+                "critic", CRITIC_SYSTEM, reference, f"{check_task}\n\nThe plan to review:\n\n{plan_text(sections)}", CRITIC_SCHEMA))
             found = [Finding(f["check"], CRITIC_SEVERITY[f["check"]], f["section"], f["finding"]) for f in critic["findings"]]
             blockers = [f for f in found if f.severity == "Blocker"]
             minors = [f for f in found if f.severity == "Minor"]
@@ -205,7 +218,7 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
             log.warning("self-check limit reached with blockers", extra={"fields": {
                 "ticket": ticket.key, "iteration": iteration, "out_of_time": out_of_time}})
             return Result(sections, blockers, minors, iteration, not criteria, responses, request_id)
-        sections, request_id = fix_round(model, reference, task, sections, blockers)
+        sections, request_id = fix_round(model, reference, check_task, sections, blockers)
     raise AssertionError("unreachable")
 
 

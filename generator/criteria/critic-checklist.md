@@ -26,6 +26,6 @@ into the plan's Reviewer notes for the reviewer to weigh.
 | --- | --- | --- | --- |
 | CR-1 | Coverage | Every acceptance criterion (where present) and every in-scope compliance area has a scenario that genuinely exercises it, not just names it. | Blocker |
 | CR-2 | Required subsystems | Preconditions name the environment and every DemoCare subsystem the scenarios need. | Blocker |
-| CR-3 | Actor realism | Actors have the attributes the scenarios rely on, and nothing that doesn't exist in DemoCare (`memory/system-knowledge.md`). | Blocker |
+| CR-3 | Actor realism | Actors have the attributes the scenarios rely on, and nothing that doesn't exist in DemoCare (`memory/system-knowledge.md`, the story, or its review comments). | Blocker |
 | CR-4 | Negative and edge paths | Failure cases are covered, not just happy paths (for example an unlicensed provider, expired consent, a dropped connection mid-visit). | Minor |
 | CR-5 | Specificity | Steps and expected results are concrete enough to run without asking. | Minor |

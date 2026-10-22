@@ -29,7 +29,7 @@ Attributes that commonly matter:
 
 - **State of residence** and **current location state** (they can differ; licensing follows the location at visit time).
 - **Age band** (adult or minor; minors need a guardian actor and guardian consent).
-- **Insurance status:** insured (plan type), self-pay, or coverage lapsed.
+- **Insurance:** insured, self-pay, or coverage lapsed. An insured patient has a **carrier** (the insurance company), a plan type and a member ID; name the carrier whenever a scenario depends on it or the story or a reviewer names one.
 - **Consent state:** telehealth consent current, expired, or never given; recording consent separately.
 - **Time zone**, whenever a scenario involves scheduling.
 - **Medical history flags**, only when a scenario branches on them (for example controlled-substance history for e-prescribing).
