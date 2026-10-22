@@ -43,9 +43,11 @@
       <actions>
         <action id="11" name="Start Test Planning">
           <meta name="jira.description">Manual: the story is refined and ready for a test plan.</meta>
+          <!-- Entering Ready for Test Planning or Revising unassigns the ticket,
+               so the agent can pick it up. -->
           <results>
             <unconditional-result old-status="null" status="null" step="2">
-              <post-functions>{{standard-post-functions}}</post-functions>
+              <post-functions>{{unassign-post-functions}}</post-functions>
             </unconditional-result>
           </results>
         </action>
@@ -114,7 +116,7 @@
           </restrict-to>
           <results>
             <unconditional-result old-status="null" status="null" step="5">
-              <post-functions>{{standard-post-functions}}</post-functions>
+              <post-functions>{{unassign-post-functions}}</post-functions>
             </unconditional-result>
           </results>
         </action>

@@ -82,9 +82,11 @@ async def jira_webhook(request: Request):
     event = parse_event(body)
     fields = {"instance": settings.instance_id, "event": event.event, "ticket": event.ticket_key,
               "status": event.status, "status_change": event.status_change}
-    # Only status changes (and new tickets) can mean work; field edits, such as
-    # the agent's own updates, can't.
-    if event.ticket_id and (event.status_change or event.event == "jira:issue_created"):
+    # Only status changes, new tickets and a person changing the assignee (to
+    # hand a Revising ticket back by unassigning it) can mean work. Other field
+    # edits can't, and neither can the agent's own assign and unassign.
+    if event.ticket_id and (event.status_change or event.event == "jira:issue_created"
+                            or (event.assignee_changed and await run_in_threadpool(made_by_a_person, event))):
         try:
             # Jira and database calls block, so keep them off the event loop.
             fields["action"] = await run_in_threadpool(handle_change, context, event.ticket_id, event.status_change)
@@ -95,6 +97,13 @@ async def jira_webhook(request: Request):
             return Response(status_code=204)
     log.info("webhook", extra={"fields": fields})
     return Response(status_code=204)
+
+
+def made_by_a_person(event) -> bool:
+    try:
+        return event.actor != context.jira.username()
+    except JiraError:
+        return False   # can't tell yet (bootstrap still running); the poller is the safety net
 
 
 @app.get("/health")

@@ -84,10 +84,24 @@ def report_review(ctx: Context, ticket, version: int, outcome: str) -> None:
         log.warning("couldn't report the review to Coolhand", extra={"fields": {"ticket": ticket.key, "error": str(err)}})
 
 
+def assigned_to_a_person(ctx: Context, ticket) -> bool:
+    """A person assigned to a Revising ticket means to work on it, so the agent leaves it alone.
+
+    Fail Review unassigns the ticket (a workflow post-function), so anyone
+    assigned in Revising took it on after the review. Unassigning it hands
+    it back: that change starts the revise run.
+    """
+    return ticket.status == REVISING and ticket.assignee not in (None, ctx.jira.username())
+
+
 def start_run(ctx: Context, ticket, trigger) -> str:
     """Claim the ticket and start a generate run (Ready, Generating) or a revise run (Revising)."""
     settings = ctx.settings
     mode = "revise" if ticket.status == REVISING else "generate"
+    if assigned_to_a_person(ctx, ticket):
+        log.info("assigned to a person; not starting a run", extra={"fields": {
+            "ticket": ticket.key, "assignee": ticket.assignee}})
+        return "assigned to a person"
     with ctx.connect() as conn:
         entered = ctx.jira.status_entered_at(ticket.key)
         failures = coord.failures_since(conn, ticket.id, entered)
@@ -99,6 +113,16 @@ def start_run(ctx: Context, ticket, trigger) -> str:
         claim = coord.claim(conn, ticket.id, ticket.key, run_id, settings.instance_id, settings.claim_expiry)
         if not claim.won:
             return "already claimed"
+        # The ticket was read before the claim. If another run finished and
+        # released its claim in between, the ticket may have moved on (for
+        # example to In Review), so check again before doing any work.
+        fresh = ctx.jira.get_ticket(ticket.key)
+        if fresh.status != ticket.status or assigned_to_a_person(ctx, fresh):
+            coord.release(conn, ticket.id, run_id)
+            log.info("ticket changed before the run started; claim released", extra={"fields": {
+                "ticket": ticket.key, "was": ticket.status, "now": fresh.status, "assignee": fresh.assignee}})
+            return "ticket changed; not starting"
+        ticket = fresh
         coord.start_run(conn, run_id, ticket.id, ticket.key, mode, trigger, entered, settings.instance_id)
         if claim.took_over_expired_run:
             mirror_failures(ctx, conn, ticket)

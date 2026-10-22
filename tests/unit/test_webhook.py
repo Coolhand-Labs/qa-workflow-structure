@@ -54,3 +54,12 @@ def test_parse_event_without_status_change():
     event = parse_event(body)
     assert event.status_change is None
     assert event.status == "Backlog"
+
+
+def test_parse_assignee_change():
+    body = json.dumps({"webhookEvent": "jira:issue_updated",
+                       "issue": {"id": "1", "key": "QA-1", "fields": {"status": {"name": "Revising"}}},
+                       "user": {"name": "reviewer"},
+                       "changelog": {"items": [{"field": "assignee", "fromString": "Demo Reviewer", "toString": None}]}}).encode()
+    event = parse_event(body)
+    assert event.assignee_changed and event.status_change is None and event.actor == "reviewer"

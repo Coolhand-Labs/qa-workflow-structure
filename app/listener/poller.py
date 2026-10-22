@@ -10,6 +10,8 @@ webhook path, on any ticket that is:
     webhooks are off), or
   - held by an expired claim (its run crashed or hung).
 
+A Revising ticket assigned to a person is left out: they are working on it.
+
 Each sweep that finds stuck tickets emails TechOps. A ticket over the
 failed-attempt cutoff gets no more runs; it is reported once per status
 window as needing manual attention.
@@ -30,7 +32,9 @@ log = logging.getLogger("listener.poller")
 
 POLL_LOCK = 7_100_002   # advisory lock key; 7_100_001 is the migration lock
 WORKING = (READY, GENERATING, REVISING)
-JQL = "project = QA AND status in ({}) ORDER BY updated ASC".format(", ".join(f'"{s}"' for s in WORKING))
+# A Revising ticket assigned to a person is theirs to work on (see dispatch.assigned_to_a_person).
+JQL = ("project = QA AND status in ({}) AND NOT (status = \"{}\" AND assignee is not EMPTY AND assignee != currentUser()) "
+       "ORDER BY updated ASC").format(", ".join(f'"{s}"' for s in WORKING), REVISING)
 
 
 def poll_once(ctx) -> dict:

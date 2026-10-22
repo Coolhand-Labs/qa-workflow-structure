@@ -29,6 +29,8 @@ class WebhookEvent:
     ticket_key: str | None
     status: str | None       # the ticket's status as of the delivery
     status_change: tuple[str, str] | None  # (from, to) when the status changed
+    assignee_changed: bool = False   # a person may have handed a Revising ticket back to the agent
+    actor: str | None = None         # username of whoever made the change
 
 
 def parse_event(body: bytes) -> WebhookEvent:
@@ -41,10 +43,13 @@ def parse_event(body: bytes) -> WebhookEvent:
          if item.get("field") == "status"),
         None,
     )
+    items = (data.get("changelog") or {}).get("items", [])
     return WebhookEvent(
         event=data.get("webhookEvent", ""),
         ticket_id=issue.get("id"),
         ticket_key=issue.get("key"),
         status=(fields.get("status") or {}).get("name"),
         status_change=change,
+        assignee_changed=any(item.get("field") == "assignee" for item in items),
+        actor=(data.get("user") or {}).get("name"),
     )

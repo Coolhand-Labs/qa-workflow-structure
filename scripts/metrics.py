@@ -6,7 +6,8 @@ system. Run after `make demo` and some use; needs python3 and the docker
 CLI on the host.
 
 Must pass (exit status 1 if any fails):
-  - every entry into Ready for Test Planning or Revising got a run
+  - every entry into Ready for Test Planning or Revising got a run (unless
+    a person took a Revising ticket by assigning it, which keeps the agent off)
   - webhook pickups: p95 under 10 seconds from status change to claim
   - no duplicate work: at most one posted run per ticket per status window
   - runs finish within the time budget: p95 under 10 minutes
@@ -51,22 +52,28 @@ def p95(values):
 
 
 def status_entries(agent):
-    """ticket_id -> [(at, to_status, left_at)], oldest first, from Jira's status history."""
+    """From Jira's history, oldest first:
+    ticket_id -> [(at, to_status, left_at)], and ticket_id -> [times a person assigned someone]."""
     body = {"jql": "project = QA ORDER BY created ASC", "fields": ["status", "created"],
             "expand": ["changelog"], "maxResults": 1000}
-    entries = {}
+    agent_name = agent.call("GET", "/rest/api/2/myself")[1]["name"]
+    entries, assigned_by_people = {}, {}
     for issue in agent.call("POST", "/rest/api/2/search", body)[1]["issues"]:
+        histories = issue["changelog"]["histories"]
         changes = [(parse(h["created"]), item["toString"])
-                   for h in issue["changelog"]["histories"] for item in h["items"] if item["field"] == "status"]
+                   for h in histories for item in h["items"] if item["field"] == "status"]
         changes.sort()
         entries[issue["id"]] = [(at, to, changes[i + 1][0] if i + 1 < len(changes) else None)
                                 for i, (at, to) in enumerate(changes)]
-    return entries
+        assigned_by_people[issue["id"]] = [parse(h["created"]) for h in histories for item in h["items"]
+                                           if item["field"] == "assignee" and item.get("to")
+                                           and h["author"]["name"] != agent_name]
+    return entries, assigned_by_people
 
 
 def main():
     agent = Client(token=(REPO / ".state" / "agent.token").read_text().strip())
-    entries = status_entries(agent)
+    entries, assigned_by_people = status_entries(agent)
     runs = query("SELECT run_id, ticket_id, ticket_key, mode, trigger, status_entered_at, claimed_at, finished_at, "
                  "outcome FROM runs ORDER BY claimed_at")
     for run in runs:
@@ -82,7 +89,7 @@ def main():
         print(f"{'PASS' if ok else 'FAIL'}  {what}: {detail}")
 
     # 1. Every entry into a watched status got a run (one claimed while the ticket was in it).
-    total, stranded, waiting = 0, [], 0
+    total, stranded, waiting, taken = 0, [], 0, 0
     for ticket_id, changes in entries.items():
         for at, to, left in changes:
             if to not in WATCHED:
@@ -90,6 +97,8 @@ def main():
             end = (left or now) + SLACK
             if any(r["ticket_id"] == ticket_id and at - SLACK <= r["claimed_at"] <= end for r in runs):
                 total += 1
+            elif to == "Revising" and any(at <= t <= end for t in assigned_by_people[ticket_id]):
+                taken += 1              # a person took it; the agent stays off (see dispatch.assigned_to_a_person)
             elif left is None and now - at < timedelta(minutes=16):
                 waiting += 1            # still inside the state age; the poller hasn't had its chance yet
             else:
@@ -98,7 +107,8 @@ def main():
                                 if any(r["ticket_id"] == ticket_id for r in runs) else ticket_id)
     must(not stranded, "every entry into Ready for Test Planning or Revising got a run",
          f"{total - len(stranded)} of {total}" + (f"; stranded: {stranded}" if stranded else "")
-         + (f" ({waiting} still within the state age)" if waiting else ""))
+         + (f" ({waiting} still within the state age)" if waiting else "")
+         + (f"; {taken} Revising entries taken by a person instead" if taken else ""))
 
     # 2. Webhook pickup time: status change to claim.
     # Runs record when their status window started, from the same Jira history, to the millisecond.

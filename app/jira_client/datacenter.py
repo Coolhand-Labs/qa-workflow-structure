@@ -65,11 +65,11 @@ class DataCenterJira:
         return self._username
 
     def get_ticket(self, key_or_id: str) -> Ticket:
-        issue = self._request("GET", f"/rest/api/2/issue/{key_or_id}?fields=summary,description,status,labels")
+        issue = self._request("GET", f"/rest/api/2/issue/{key_or_id}?fields=summary,description,status,labels,assignee")
         fields = issue["fields"]
         return Ticket(id=issue["id"], key=issue["key"], summary=fields.get("summary") or "",
                       description=fields.get("description") or "", status=fields["status"]["name"],
-                      labels=fields.get("labels") or [])
+                      labels=fields.get("labels") or [], assignee=(fields.get("assignee") or {}).get("name"))
 
     def status_history(self, key_or_id: str) -> list[StatusChange]:
         """Every status change, oldest first, starting with the ticket's creation.
@@ -129,6 +129,10 @@ class DataCenterJira:
         ids = self._custom_field_ids()
         fields = {ids[name]: (format_jira_time(v) if isinstance(v, datetime) else v) for name, v in values.items()}
         self._request("PUT", f"/rest/api/2/issue/{key_or_id}", {"fields": fields})
+
+    def assign(self, key_or_id: str, username: str | None) -> None:
+        """Assign the ticket to a user, or unassign it with None."""
+        self._request("PUT", f"/rest/api/2/issue/{key_or_id}/assignee", {"name": username})
 
     def transition(self, key_or_id: str, name: str) -> None:
         available = self._request("GET", f"/rest/api/2/issue/{key_or_id}/transitions")["transitions"]

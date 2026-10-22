@@ -23,8 +23,8 @@ class FakeJira:
     tickets: dict = field(default_factory=dict)      # key -> (Ticket, entered_at)
     transitions: list = field(default_factory=list)
 
-    def add(self, key, status, age):
-        ticket = Ticket(id=f"id-{key}", key=key, summary="s", description="d", status=status)
+    def add(self, key, status, age, assignee=None):
+        ticket = Ticket(id=f"id-{key}", key=key, summary="s", description="d", status=status, assignee=assignee)
         self.tickets[key] = (ticket, coord.now() - age)
         return ticket
 
@@ -42,6 +42,9 @@ class FakeJira:
 
     def transition(self, key, name):
         self.transitions.append((key, name))
+
+    def username(self):
+        return "qa-agent"
 
     def set_fields(self, key, values):
         pass
@@ -113,3 +116,39 @@ def test_only_one_copy_sweeps_at_a_time(ctx, test_db_url):  # noqa: F811
     with psycopg.connect(test_db_url) as other_copy:
         other_copy.execute("SELECT pg_advisory_xact_lock(%s)", (poller.POLL_LOCK,))
         assert poller.poll_once(ctx) == {"swept": False}
+
+
+def test_a_revising_ticket_assigned_to_a_person_is_left_alone(ctx):
+    from app.listener.dispatch import handle_change
+    ctx.jira.add("QA-5", "Revising", timedelta(minutes=20), assignee="reviewer")
+    assert handle_change(ctx, "QA-5", None, trigger="poller") == "assigned to a person"
+    assert ctx.executor.started == []
+
+
+def test_unassigned_or_agent_assigned_revising_tickets_are_picked_up(ctx):
+    from app.listener.dispatch import handle_change
+    ctx.jira.add("QA-6", "Revising", timedelta(minutes=20))
+    ctx.jira.add("QA-7", "Revising", timedelta(minutes=20), assignee="qa-agent")
+    assert handle_change(ctx, "QA-6", None).startswith("started")
+    assert handle_change(ctx, "QA-7", None).startswith("started")
+
+
+def test_a_person_assigned_outside_revising_doesnt_stop_generation(ctx):
+    from app.listener.dispatch import handle_change
+    ctx.jira.add("QA-8", "Ready for Test Planning", timedelta(minutes=20), assignee="reviewer")
+    assert handle_change(ctx, "QA-8", None).startswith("started")
+
+
+def test_poller_query_skips_revising_tickets_assigned_to_people():
+    assert 'NOT (status = "Revising" AND assignee is not EMPTY AND assignee != currentUser())' in poller.JQL
+
+
+def test_a_ticket_that_moved_on_before_the_claim_is_released(ctx):
+    # Read while Generating; by the time the claim is won, the last run has moved it to In Review.
+    from app.listener.dispatch import start_run
+    stale = ctx.jira.add("QA-9", "Generating", timedelta(minutes=1))
+    ctx.jira.add("QA-9", "In Review", timedelta(seconds=1))
+    assert start_run(ctx, stale, "webhook") == "ticket changed; not starting"
+    assert ctx.executor.started == []
+    with ctx.connect() as conn:
+        assert coord.claim_state(conn, stale.id) == "none"

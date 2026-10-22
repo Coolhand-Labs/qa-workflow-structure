@@ -17,6 +17,7 @@ class Ticket:
     description: str
     status: str
     labels: list[str] = field(default_factory=list)
+    assignee: str | None = None   # Jira username, or None when unassigned
 
 
 @dataclass(frozen=True)

@@ -45,19 +45,31 @@ Each status change fires the next step:
 - Entering **Revising** re-triggers the agent — this time with the review comments as input — and it sends the story back to **In Review**.
 - The In Review → Revising → In Review loop repeats until the plan passes.
 
+### People and the agent as different users
+
+People and the agent coexist on the board, so they act as different Jira users and the assignee shows who is working on a ticket (decided Oct 22, 2026):
+
+- **The agent is its own user,** `qa-agent` ("QA Test Plan Agent"). Every Jira write it makes uses that user's personal access token.
+- **Tickets start unassigned.** The QA project's default assignee is Unassigned, so new tickets, including the three seed stories, start with nobody assigned.
+- **Entering Ready for Test Planning or Revising unassigns the ticket.** A post-function on Start Test Planning and on Fail Review clears the assignee, so the agent can pick the ticket up. A reviewer assigned while reviewing is cleared by Fail Review.
+- **The agent assigns itself while it works, only if the ticket is unassigned.** A ticket left assigned to `qa-agent` by a crashed run counts as its own. When the run is done, the agent unassigns the ticket just before moving it to In Review. It reads the assignee fresh first, so a person who took the ticket mid-run keeps it.
+- **A person assigned to a Revising ticket means to work on it.** The agent doesn't start a revise run on it, from either the webhook or the poller. When the person unassigns it, the agent picks it up at once: an assignee change made by a person is a trigger, while the agent's own assign and unassign are ignored. `make metrics` counts these entries as "taken by a person", not stranded.
+- **Assignment is visibility, not coordination.** The Postgres claim still decides who may write. A failed assign or unassign is logged and never stops a run.
+- **Re-checked after claiming.** A run re-reads the ticket after winning the claim and lets the claim go if the ticket has moved on in the meantime. This came out of testing: the agent's own unassign once let a second copy read a ticket that was still in Generating, then claim it the moment the first run released its claim.
+
 &#91;embedded content: test planning workflow · 4 states, 1 review loop\]
 
 ### Jira transition rules
 
-Each row is one transition: the statuses it connects, what fires it, any condition that must hold, and what happens next. Jira's own job on every automated step is to fire a webhook. The actions in the last column are done by the listener or the agent run when the webhook arrives, not by Jira post-functions.
+Each row is one transition: the statuses it connects, what fires it, any condition that must hold, and what happens next. Jira's own job on every automated step is to fire a webhook. The actions in the last column are done by the listener or the agent run when the webhook arrives, not by Jira post-functions. The one exception is unassigning the ticket on entering Ready for Test Planning or Revising (see People and the agent as different users).
 
 | Transition | From → To | Trigger | Condition | What happens next |
 | --- | --- | --- | --- | --- |
-| Start Test Planning | Backlog → Ready for Test Planning | Manual, by QA or automation when story is refined | None. Missing acceptance criteria are flagged by the agent, not blocked (see Gather context) | Webhook to the listener, which claims the ticket and runs Begin Generation |
+| Start Test Planning | Backlog → Ready for Test Planning | Manual, by QA or automation when story is refined | None. Missing acceptance criteria are flagged by the agent, not blocked (see Gather context) | Post-function unassigns the ticket. Webhook to the listener, which claims the ticket and runs Begin Generation |
 | Begin Generation | Ready for Test Planning → Generating | Auto, made by the listener right after claiming the ticket | The listener holds the claim | The listener starts a generate run under the same claim. The webhook for entering Generating arrives too, but the live claim means it is ignored |
 | Submit for Review | Generating → In Review | Auto, made by the agent when it posts the plan | Plan version 1 attached | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
 | Pass Review | In Review → Ready for Development | Manual, reviewer approves | Reviewer role | Webhook to the listener, which records the pass in `plan_versions` and reports it to Coolhand |
-| Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role. A transition screen asks for a comment (Jira drops comments on transitions without a screen) | Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
+| Fail Review | In Review → Revising | Manual, reviewer rejects | Reviewer role. A transition screen asks for a comment (Jira drops comments on transitions without a screen) | Post-function unassigns the ticket. Webhook to the listener, which records the fail in `plan_versions`, reports the fail and the review comments to Coolhand, then claims the ticket and starts a revise run |
 | Resubmit for Review | Revising → In Review | Auto, made by the agent when it posts the revised plan (or, with no feedback, after asking the reviewer for comments) | A new plan version attached, or a request-for-feedback comment posted | Agent sets `test_plan_version` and the generated timestamp; reviewer is notified |
 
 ## Plan storage and versions

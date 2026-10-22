@@ -45,6 +45,7 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
     started = datetime.now(timezone.utc)
     try:
         jira.set_fields(ticket.key, {"agent_run_id": str(run_id), "agent_started_at": started})
+        take_assignment(jira, ticket)
 
         revision = None
         if ticket.status == REVISING:
@@ -83,6 +84,7 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
             "critic_blockers_unresolved": "true" if result.blockers else "false",
             "agent_finished_at": datetime.now(timezone.utc),
         })
+        hand_back(jira, ticket.key)
         jira.transition(ticket.key, NEXT_TRANSITION[ticket.status])
         outcome = "posted_with_blockers" if result.blockers else "posted"
         coord.release(conn, ticket.id, run_id)
@@ -103,6 +105,34 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
         return "error"
     finally:
         conn.close()
+
+
+def take_assignment(jira, ticket) -> None:
+    """Assign the agent to the ticket while it works, but only if nobody is assigned.
+
+    A person assigned to the ticket stays assigned. A ticket already
+    assigned to the agent (left by a run that crashed) stays as it is.
+    Assignment is for people to see who is working; the claim in Postgres
+    decides who may write, so this never stops a run.
+    """
+    if ticket.assignee is not None:
+        return
+    try:
+        jira.assign(ticket.key, jira.username())
+    except Exception as err:
+        log.warning("couldn't assign the agent", extra={"fields": {"ticket": ticket.key, "error": str(err)}})
+
+
+def hand_back(jira, key) -> None:
+    """Unassign the ticket before it goes to In Review, if the agent is still the assignee.
+
+    Read fresh: if a person assigned themselves during the run, they keep it.
+    """
+    try:
+        if jira.get_ticket(key).assignee == jira.username():
+            jira.assign(key, None)
+    except Exception as err:
+        log.warning("couldn't unassign the agent", extra={"fields": {"ticket": key, "error": str(err)}})
 
 
 def announcement(version, filename, result, revision) -> str:
@@ -136,6 +166,7 @@ def ask_for_feedback(ctx, conn, ticket, run_id, version) -> str:
         return late_finish(ctx, conn, ticket, run_id)
     ctx.jira.add_comment(ticket.key, NO_FEEDBACK_COMMENT.format(version=version))
     ctx.jira.set_fields(ticket.key, {"agent_finished_at": datetime.now(timezone.utc)})
+    hand_back(ctx.jira, ticket.key)
     ctx.jira.transition(ticket.key, NEXT_TRANSITION[REVISING])
     coord.release(conn, ticket.id, run_id)
     coord.finish_run(conn, run_id, "asked_for_feedback")

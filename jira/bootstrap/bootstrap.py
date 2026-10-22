@@ -9,6 +9,7 @@ Steps:
   2. Create the demo users and the Reviewers project role.
   3. Create the QA project, statuses, the Fail Review screen and the
      workflow, and attach the workflow to the project.
+     New issues start unassigned.
   4. Create the custom fields and add them to the project's screens, and
      give the project board one column per workflow status.
   5. Register the webhook to the listener, signed with a shared secret.
@@ -66,16 +67,22 @@ FIELD_TYPES = {
                  "com.atlassian.jira.plugin.system.customfieldtypes:datetimerange"),
 }
 
-STANDARD_POST_FUNCTIONS = "".join(
-    f'<function type="class"><arg name="class.name">{cls}</arg>{extra}</function>'
-    for cls, extra in [
-        ("com.atlassian.jira.workflow.function.issue.UpdateIssueStatusFunction", ""),
-        ("com.atlassian.jira.workflow.function.misc.CreateCommentFunction", ""),
-        ("com.atlassian.jira.workflow.function.issue.GenerateChangeHistoryFunction", ""),
-        ("com.atlassian.jira.workflow.function.issue.IssueReindexFunction", ""),
-        ("com.atlassian.jira.workflow.function.event.FireIssueEventFunction", '<arg name="eventTypeId">13</arg>'),
-    ]
-)
+def post_functions(unassign=False):
+    # Unassigning has to run before the change history is written, like
+    # Jira's own "Update Issue Field" post-function added in the UI.
+    unassign_fn = [("com.atlassian.jira.workflow.function.issue.UpdateIssueFieldFunction",
+                    '<arg name="field.name">assignee</arg><arg name="field.value"></arg>')]
+    return "".join(
+        f'<function type="class"><arg name="class.name">{cls}</arg>{extra}</function>'
+        for cls, extra in [
+            ("com.atlassian.jira.workflow.function.issue.UpdateIssueStatusFunction", ""),
+            ("com.atlassian.jira.workflow.function.misc.CreateCommentFunction", ""),
+            *(unassign_fn if unassign else []),
+            ("com.atlassian.jira.workflow.function.issue.GenerateChangeHistoryFunction", ""),
+            ("com.atlassian.jira.workflow.function.issue.IssueReindexFunction", ""),
+            ("com.atlassian.jira.workflow.function.event.FireIssueEventFunction", '<arg name="eventTypeId">13</arg>'),
+        ]
+    )
 
 
 def log(message):
@@ -226,6 +233,24 @@ def ensure_project(jira):
     return jira.get(f"/rest/api/2/project/{PROJECT_KEY}").json()
 
 
+def ensure_unassigned_by_default(jira):
+    """New issues start unassigned, not with the project lead.
+
+    People and the agent act as different users: the agent assigns itself
+    only to unassigned tickets while it works on them, so tickets must
+    start unassigned. That needs Jira's "Allow unassigned issues" setting,
+    which is on in a fresh Jira; its REST property can't be read on Data
+    Center 11, so check the admin page.
+    """
+    page = re.sub(r"<[^>]+>", " ", jira.get("/secure/admin/ViewApplicationProperties.jspa").body)
+    if not re.search(r"Allow unassigned issues\s+ON", re.sub(r"\s+", " ", page)):
+        raise SystemExit("Jira's 'Allow unassigned issues' setting is off. Turn it on under Administration > "
+                         "System > General configuration, then run `make bootstrap` again.")
+    if jira.get(f"/rest/api/2/project/{PROJECT_KEY}").json().get("assigneeType") != "UNASSIGNED":
+        jira.put_json(f"/rest/api/2/project/{PROJECT_KEY}", {"assigneeType": "UNASSIGNED"})
+        log(f"Set {PROJECT_KEY}'s default assignee to Unassigned.")
+
+
 def status_ids(jira):
     """Map status name to ID, read from the admin page.
 
@@ -283,7 +308,8 @@ def render_workflow(ids, role_id, screen_id):
     xml = (JIRA_DIR / "workflow" / "qa-test-planning.xml").read_text()
     # The template's comments mention the placeholder syntax; drop them first.
     xml = re.sub(r"<!--.*?-->", "", xml, flags=re.S)
-    xml = xml.replace("{{standard-post-functions}}", STANDARD_POST_FUNCTIONS)
+    xml = xml.replace("{{standard-post-functions}}", post_functions())
+    xml = xml.replace("{{unassign-post-functions}}", post_functions(unassign=True))
     xml = xml.replace(f"{{{{role:{REVIEWERS_ROLE}}}}}", str(role_id))
     xml = xml.replace(f"{{{{screen:{FAIL_REVIEW_SCREEN}}}}}", str(screen_id))
     xml = re.sub(r"\{\{status:([^}]+)\}\}", lambda m: ids[m.group(1)], xml)
@@ -459,9 +485,17 @@ def ensure_seed_stories(jira):
     for filename, label in SEED_STORIES:
         summary, description = read_story(JIRA_DIR / "seed" / filename)
         jql = f'project = {PROJECT_KEY} AND labels = "{label}"'
-        found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status"], "maxResults": 1}).json()
+        found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status", "assignee"],
+                                                       "maxResults": 1}).json()
         if found["total"]:
-            stories.append((found["issues"][0]["key"], summary))
+            issue = found["issues"][0]
+            # Installs from before Oct 22, 2026 assigned new issues to the
+            # project lead; seed stories still waiting in Backlog are unassigned.
+            if (issue["fields"]["status"]["name"] == "Backlog"
+                    and (issue["fields"].get("assignee") or {}).get("name") == ADMIN[0]):
+                jira.put_json(f"/rest/api/2/issue/{issue['key']}/assignee", {"name": None})
+                log(f"Unassigned seed story {issue['key']}.")
+            stories.append((issue["key"], summary))
             continue
         issue = jira.post_json("/rest/api/2/issue", {"fields": {
             "project": {"key": PROJECT_KEY}, "issuetype": {"name": "Story"},
@@ -490,6 +524,7 @@ def main():
     role_id = ensure_role(jira, REVIEWERS_ROLE, "Can use Pass Review and Fail Review on test plans.")
 
     project = ensure_project(jira)
+    ensure_unassigned_by_default(jira)
     ids = ensure_statuses(jira)
     screen_id = ensure_fail_review_screen(jira)
     ensure_workflow(jira, ids, role_id, screen_id)

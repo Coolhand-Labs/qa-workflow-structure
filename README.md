@@ -70,6 +70,12 @@ Other commands:
 
 Run `make open`. It opens the **QA board** and prints the logins. Log in as **`reviewer`** / **`reviewer-demo`**. The reviewer can use every transition a person uses: Start Test Planning, Pass Review and Fail Review. `admin` / `admin-demo` is the Jira administrator.
 
+The agent is its own Jira user, **QA Test Plan Agent** (`qa-agent`), and the assignee shows who is working on a ticket:
+
+- Tickets start unassigned, and Start Test Planning and Fail Review unassign them, so the agent can take them.
+- While the agent writes or revises a plan, it's the assignee. It hands the ticket back unassigned when it moves it to In Review.
+- To work on a Revising ticket yourself, assign it to yourself; the agent leaves it alone. Unassign it to hand it to the agent, which starts revising within seconds.
+
 The board has one column per status: **Backlog**, **Ready for Test Planning**, **Generating**, **In Review**, **Revising** and **Ready for Development**. Each column refreshes when you reload the page.
 
 **Start generation on a story.** Do either of these:
