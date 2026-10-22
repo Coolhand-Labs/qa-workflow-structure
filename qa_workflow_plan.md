@@ -15,7 +15,7 @@ The system has three layers that work together:
 ## Scope and assumptions
 
 - **Demonstration system.** This build demonstrates using Jira to generate test plans automatically and reliably: every story moved into test planning gets a plan, none are lost or done twice, and failures recover on their own. It is not a production deployment. Where production would differ (for example a managed database), the plan says so.
-- **Self-contained, one command.** Someone clones this repository and runs one command to get a running Jira and the full system, with a sample story ready to go (see Demo deployment).
+- **Self-contained, one command.** Someone clones this repository and runs one command to get a running Jira and the full system, with three stories ready to go (see Demo deployment).
 - **Writes plans only.** The system generates and revises test plans. It does not run them: creating test actors, executing scenarios and tearing down are described *in* the plan for whoever runs it later, and nothing in this system performs them.
 - **No PHI or PII.** By rule, demo tickets, comments, test actors and data contain no protected health information or personally identifiable information. Every actor is fictional. Telemedicine compliance rules serve only as a source of test scenarios.
 - **People keep PHI and PII out; the system doesn't police it.** Decided by the product owner (Oct 22, 2026). The no-PHI rule is an operating rule for the people writing stories and comments. The agent never flags, rewrites or removes values they give, such as an insurance carrier (for example Aetna) or a member ID, and these go into the plan as written. The fake-data conventions apply only to values the agent makes up and to the demo content we write.
@@ -297,7 +297,7 @@ The ideal deployment is a self-contained demo: clone the repository, run one com
 2. Starts every container (see Containers below).
 3. Waits for Jira to finish starting. A first start takes about 3 minutes; the command shows progress instead of looking hung.
 4. On first start, runs the setup wizard over HTTP with the timebomb license, then configures Jira: the project, the statuses, the workflow (imported from `jira/workflow/`) and its scheme, the custom fields, the webhooks pointing at the listener, the agent's service account with its personal access token, a reviewer account, and the project board's columns (one per status, so the whole flow can be watched on the board). This step is idempotent, so running it again changes nothing. See Bootstrap spike results for how each step works.
-5. Creates **one sample story** in **Backlog**, with acceptance criteria and fictional content. It is deliberately not moved into test planning, so the person running the demo can use Start Test Planning themselves and watch the trigger fire.
+5. Creates **three stories** in **Backlog**, with acceptance criteria and fictional content: the sample story QA-1 (booking with a provider licensed in the patient's state), QA-2 (prescribing only from the approved formulary, which never includes narcotics) and QA-3 (an on-demand consult gets the next free provider slot immediately). They are deliberately not moved into test planning, so the person running the demo can use Start Test Planning themselves and watch the trigger fire. Each has its own label, so a rerun finds it instead of creating it again, and an existing install gains any that are missing (added Oct 22, 2026).
 6. Prints the URLs and demo logins: the Jira board, the mail viewer, and the listener's health page.
 
 Other commands:
@@ -396,7 +396,7 @@ jira/                      everything that lives in Jira: the triggers
   webhooks/                which events call the listener, and its URL
   fields/                  custom field definitions
   bootstrap/               first-start setup scripts that apply all of the above
-  seed/                    the sample story
+  seed/                    the three stories created at startup
 
 generator/                 the generator's source material: what Coolhand PRs change
   templates/
@@ -440,7 +440,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 
 1. **Jira bootstrap.** Done. `jira/bootstrap/bootstrap.py` configures a fresh Jira in one pass and changes nothing when run again, with the workflow XML, statuses, fields, webhook and sample story as readable files in `jira/`. Its smoke test walks a story through every transition as the right users and checks the comment, the role condition and that every webhook arrives signed.
 2. **Compose skeleton.** Done. All containers, with the listener started before Jira; two listener copies behind nginx that verify signed webhooks and serve `/health`; the coordination schema applied on startup under an advisory lock. The schema adds a `runs` table, one row per agent run kept forever, because `claims` holds only the latest run per ticket and the success metrics need the history. `make smoke-stack` checks it end to end.
-3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Twelve seed stories in `stories/` with `make story` to load them; the sample story is loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap. `make test` enforces the memory budget and the fake-data conventions on all the content we write. (The agent had a matching runtime check, ST-6, on its plans; it was removed on Oct 22, 2026, because policing what people enter isn't the system's job. See Scope and assumptions.)
+3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Twelve seed stories in `stories/` with `make story` to load them; the three startup stories in `jira/seed/` are loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap. `make test` enforces the memory budget and the fake-data conventions on all the content we write. (The agent had a matching runtime check, ST-6, on its plans; it was removed on Oct 22, 2026, because policing what people enter isn't the system's job. See Scope and assumptions.)
 4. **Happy path.** Done. Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. Built with both listener copies from the start, since the claim makes that safe; the logs show the second copy skipping the Generating webhook as already claimed. A stub model (`LLM_MODE=stub`) makes the flow testable without the Claude API. `make smoke-happy` checks it end to end. A crashed run leaves its claim in place on purpose, so expiry records the failure; the poller that then picks the ticket up comes in stage 7.
 5. **Revision loop.** Done. Fail Review records the fail on the version reviewed and starts a revise run under the same claim rules. The run reads the plan version back from its Jira attachment, revises it from the latest round's comments (earlier rounds as history), runs the same self-check, attaches the next version and answers each comment in its announcement. Fail Review with no comments gets a question and no new version. The `generator/` material goes first in the prompt and is cached. The output schema is part of the cached prefix, so each call type (generate and fix, revise, critic) has its own cache entry. Within 5 minutes, a second call of the same type reads it (seen on Sonnet: the second critic call read about 10,300 cached tokens). `make smoke-revise` checks it end to end.
 6. **Redundancy.** Done. Both listener copies behind the load balancer. `make smoke-redundancy` sends one webhook 11 times across both copies (exactly one run), then stops a copy and checks the next webhook still produces a plan. The first run of that test lost a webhook: when a copy stopped, Docker's DNS briefly failed the shared `listener-app` name, nginx emptied its whole upstream, answered Jira with a 502, and Jira doesn't retry. nginx now lists each copy by its own name, with a 2-second connect timeout and a retry on the other copy. A webhook can still be lost when both copies are down, which is what the stage 7 poller is for.
@@ -465,7 +465,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 | Metric | Target |
 | --- | --- |
 | Steps from fresh clone to a running demo | Set two keys in `.env`, then one command; no manual Jira setup |
-| Sample story present on first start | In Backlog, not yet in test planning |
+| Startup stories present on first start | QA-1 to QA-3 in Backlog, not yet in test planning |
 | README alone is enough | Someone new to the repo can run the demo and find the triggers, agent code and templates without help |
 
 **Triggering and recovery (must pass).** These are the core of the demo.
@@ -511,7 +511,7 @@ Everything the agent works from is dummy content written for this repository. No
 - **Critic criteria** (`generator/criteria/`): the critic checklist and severities from this plan.
 - **Example plans** (`generator/examples/`): one or two hand-written plans that show what good looks like. These double as the baseline for the hand-written comparison in Success criteria.
 - **Generator memory** (`generator/memory/`): `system-knowledge.md` written in full, describing the fictional telemedicine product, and `lessons.md` with a handful of starter notes (see Generator memory).
-- **Stories** (`jira/seed/` and `stories/`): the one sample story loaded on first start, plus the 10 to 15 seed stories from Build stages.
+- **Stories** (`jira/seed/` and `stories/`): the three stories loaded on first start, plus the 10 to 15 seed stories from Build stages.
 
 **Fake-data conventions.** Every template, example and story follows these, so nothing looks like real personal data:
 

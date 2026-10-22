@@ -6,7 +6,7 @@ It needs python3 and the docker CLI on the host.
 It starts a stub listener on the demo network under the `listener` name,
 walks a throwaway story through every transition as the right users, and
 checks:
-  - the sample story exists and is in Backlog
+  - the three seed stories exist, once each, in Backlog
   - the agent token can transition, set custom fields and comment
   - only the Reviewers role can use Pass Review and Fail Review
   - a Fail Review comment is saved
@@ -109,10 +109,11 @@ def main():
     # no listener existed), so give any back-off time to clear.
     time.sleep(12)
 
-    status, found = agent.call("POST", "/rest/api/2/search",
-                               {"jql": 'project = QA AND labels = "demo-sample"', "fields": ["status"]})
-    check(status == 200 and found["total"] == 1 and found["issues"][0]["fields"]["status"]["name"] == "Backlog",
-          "sample story exists and is in Backlog")
+    for label in ("demo-sample", "demo-seed-formulary", "demo-seed-on-demand"):
+        status, found = agent.call("POST", "/rest/api/2/search",
+                                   {"jql": f'project = QA AND labels = "{label}"', "fields": ["status"]})
+        check(status == 200 and found["total"] == 1 and found["issues"][0]["fields"]["status"]["name"] == "Backlog",
+              f"seed story {label} exists once and is in Backlog")
 
     status, issue = agent.call("POST", "/rest/api/2/issue", {"fields": {
         "project": {"key": "QA"}, "issuetype": {"name": "Story"},

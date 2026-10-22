@@ -24,7 +24,7 @@ ID_PATTERN = r"\b(?:[A-Z]+-)*(?:MBR|LIC|NPI|DEA|RX)(?:-[A-Z]+)*-\d{3,}\b"
 CONTENT = sorted(
     [p for d in ("generator", "stories", "jira/seed") for p in (REPO / d).rglob("*.md")]
 )
-STORIES = sorted((REPO / "stories").glob("*.md")) + [REPO / "jira" / "seed" / "sample-story.md"]
+STORIES = sorted((REPO / "stories").glob("*.md")) + sorted((REPO / "jira" / "seed").glob("*.md"))
 
 
 def test_content_found():
@@ -46,6 +46,14 @@ def test_fake_data_conventions(path):
     assert not re.search(r"\b\d{3}-\d{2}-\d{4}\b", text), "looks like a social security number"
     for ident in re.findall(ID_PATTERN, text):
         assert ident.startswith("TEST-"), f"identifier without TEST- prefix: {ident}"
+
+
+def test_every_seed_file_is_loaded_at_startup():
+    from bootstrap import SEED_STORIES
+    seeded = [name for name, _ in SEED_STORIES]
+    assert sorted(seeded) == sorted(p.name for p in (REPO / "jira" / "seed").glob("*.md"))
+    assert seeded[0] == "sample-story.md" and len(seeded) >= 3
+    assert len({label for _, label in SEED_STORIES}) == len(SEED_STORIES)
 
 
 @pytest.mark.parametrize("path", STORIES, ids=lambda p: p.name)

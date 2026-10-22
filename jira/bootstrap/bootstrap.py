@@ -13,7 +13,7 @@ Steps:
      give the project board one column per workflow status.
   5. Register the webhook to the listener, signed with a shared secret.
   6. Create the agent's personal access token for the listener.
-  7. Create the sample story in Backlog.
+  7. Create the seed stories in Backlog (jira/seed/, see SEED_STORIES).
 
 Generated secrets (agent token, webhook secret, cached license key) go in
 .state/, which is gitignored.
@@ -49,7 +49,13 @@ WORKFLOW_NAME = "QA Test Planning Workflow"
 SCHEME_NAME = "QA Test Planning Scheme"
 REVIEWERS_ROLE = "Reviewers"
 FAIL_REVIEW_SCREEN = "QA: Fail Review Screen"
-SAMPLE_LABEL = "demo-sample"
+# Stories created in Backlog at startup, in this order (so the sample story
+# stays QA-1). Each has its own label, which is how a rerun finds it.
+SEED_STORIES = [
+    ("sample-story.md", "demo-sample"),
+    ("formulary-prescribing.md", "demo-seed-formulary"),
+    ("on-demand-consult.md", "demo-seed-on-demand"),
+]
 
 FIELD_TYPES = {
     "float": ("com.atlassian.jira.plugin.system.customfieldtypes:float",
@@ -445,20 +451,25 @@ def ensure_agent_token():
     log("Created the agent's personal access token (.state/agent.token).")
 
 
-# 7. Sample story ------------------------------------------------------------
+# 7. Seed stories ------------------------------------------------------------
 
-def ensure_sample_story(jira):
-    jql = f'project = {PROJECT_KEY} AND labels = "{SAMPLE_LABEL}"'
-    found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status"], "maxResults": 1}).json()
-    if found["total"]:
-        return found["issues"][0]["key"]
-    summary, description = read_story(JIRA_DIR / "seed" / "sample-story.md")
-    issue = jira.post_json("/rest/api/2/issue", {"fields": {
-        "project": {"key": PROJECT_KEY}, "issuetype": {"name": "Story"},
-        "summary": summary, "description": description, "labels": [SAMPLE_LABEL],
-    }}).json()
-    log(f"Created sample story {issue['key']} in Backlog.")
-    return issue["key"]
+def ensure_seed_stories(jira):
+    """Create each seed story unless one with its label exists. Returns [(key, summary)]."""
+    stories = []
+    for filename, label in SEED_STORIES:
+        summary, description = read_story(JIRA_DIR / "seed" / filename)
+        jql = f'project = {PROJECT_KEY} AND labels = "{label}"'
+        found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status"], "maxResults": 1}).json()
+        if found["total"]:
+            stories.append((found["issues"][0]["key"], summary))
+            continue
+        issue = jira.post_json("/rest/api/2/issue", {"fields": {
+            "project": {"key": PROJECT_KEY}, "issuetype": {"name": "Story"},
+            "summary": summary, "description": description, "labels": [label],
+        }}).json()
+        log(f"Created seed story {issue['key']} in Backlog.")
+        stories.append((issue["key"], summary))
+    return stories
 
 
 def main():
@@ -490,11 +501,13 @@ def main():
     board = ensure_board_columns(jira, ids)
     ensure_webhook(jira)
     ensure_agent_token()
-    sample = ensure_sample_story(jira)
+    stories = ensure_seed_stories(jira)
 
     log("Done.")
     log(f"  Board:         {JIRA_BASE_URL}/secure/RapidBoard.jspa?rapidView={board}   (`make open` opens it)")
-    log(f"  Sample story:  {JIRA_BASE_URL}/browse/{sample}  (in Backlog; use Start Test Planning)")
+    log("  Seed stories:  (created in Backlog; use Start Test Planning)")
+    for key, summary in stories:
+        log(f"                 {JIRA_BASE_URL}/browse/{key}  {summary}")
     log(f"  Log in as:     {REVIEWER[0]} / {REVIEWER[1]}   (can use every transition a person uses)")
     log(f"                 {ADMIN[0]} / {ADMIN[1]}   (Jira administrator)")
 

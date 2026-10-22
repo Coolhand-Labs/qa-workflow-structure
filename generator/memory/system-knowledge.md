@@ -84,6 +84,14 @@ this file only through a pull request (see "Generator memory" in the plan).
 - **Tags:** video-visit, e-prescribing
 - **Source:** seed
 
+## E-Prescribing
+
+### SK-035 The approved formulary
+- **Fact:** E-Prescribing offers only medications on DemoCare's approved formulary. The formulary never includes narcotics, so no provider can prescribe one, whatever their prescribing rights.
+- **Why:** Prescribing scenarios need formulary and non-formulary medications, and a narcotic as a negative case. Use generic test names (for example "Test Medication A (formulary)").
+- **Tags:** e-prescribing
+- **Source:** product owner, Oct 22, 2026
+
 ## Provider Directory
 
 ### SK-040 License records

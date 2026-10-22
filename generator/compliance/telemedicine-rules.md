@@ -26,6 +26,7 @@ for it.
 - **RX-1** Only providers with prescribing rights can send prescriptions, and only to patients they've had a visit with.
 - **RX-2** Controlled substances need a provider with a controlled-substance registration and a completed video visit (not a phone or chat visit).
 - **RX-3** Every prescription is sent electronically to the patient's chosen pharmacy and recorded in the visit record.
+- **RX-4** Providers can prescribe only medications on the approved formulary. The formulary never includes narcotics.
 
 ## Data handling (DATA)
 

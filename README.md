@@ -21,13 +21,18 @@ cp .env.example .env     # then set ANTHROPIC_API_KEY (and COOLHAND_API_KEY, opt
 make demo
 ```
 
-The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the board URL, the sample story and the logins. Then run `make open` to open the board in your browser (see [Use Jira during the demo](#use-jira-during-the-demo)).
+The first start takes a few minutes while Jira starts and is configured. When it finishes it prints the board URL, the three startup stories and the logins. Then run `make open` to open the board in your browser (see [Use Jira during the demo](#use-jira-during-the-demo)).
 
 - Jira: <http://localhost:8080>, board at <http://localhost:8080/projects/QA>
 - Listener health: <http://localhost:8090/health> (which listener copy answered, database and schema status)
 - Mail catcher: <http://localhost:8025> (the ops and TechOps emails land here instead of being sent)
 - Logins: `reviewer` / `reviewer-demo` and `admin` / `admin-demo` (local demo defaults, set in `.env`). `qa-agent` is the agent's service account.
-- Sample story: `QA-1`, in **Backlog**. Use **Start Test Planning** on it to start test planning.
+- Three stories waiting in **Backlog**, created at startup (use **Start Test Planning** on one to start test planning):
+  - `QA-1`: booking a video visit with a provider licensed in the patient's state (the one the demo script uses)
+  - `QA-2`: providers can prescribe only from the approved formulary, which never includes narcotics
+  - `QA-3`: a patient waiting for an on-demand consult gets the next free provider slot immediately
+
+  On an existing install, the next `make demo` adds any of these that are missing; it never duplicates one.
 
 Other commands:
 
@@ -98,7 +103,7 @@ Within a few seconds the listener moves it to **Generating**. A minute or two la
 | The statuses | [`jira/workflow/statuses.json`](jira/workflow/statuses.json) |
 | The webhook that calls the listener on every change in the QA project, signed with a shared secret | [`jira/webhooks/webhooks.json`](jira/webhooks/webhooks.json) |
 | Custom fields the agent writes, such as `test_plan_version` | [`jira/fields/fields.json`](jira/fields/fields.json) |
-| The sample story | [`jira/seed/sample-story.md`](jira/seed/sample-story.md) |
+| The stories created at startup (QA-1 to QA-3) | [`jira/seed/`](jira/seed/) |
 | The script that applies all of the above to a fresh Jira | [`jira/bootstrap/bootstrap.py`](jira/bootstrap/bootstrap.py) |
 
 ### What the agent works from
