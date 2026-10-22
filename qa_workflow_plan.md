@@ -123,7 +123,7 @@ From these it spots recurring patterns, not one-offs, in what reviewers flag and
 
 - **Answered:** the SDK accepts feedback after the fact (`create_feedback`), matched on the provider's request ID, which we store per plan version.
 - **Feedback matching unconfirmed.** In the first real run (QA-16, Oct 21, 2026) all three reviews were accepted, but the response's `llm_request_log_id` was empty, so the link to the traced call couldn't be confirmed from here; reading logs back needs a non-public key. Check in the Coolhand dashboard that feedback appears on the right calls. If it doesn't, add `original_output` (the call's raw text) as a second matching field.
-- **Pull requests.** Coolhand needs access to the GitHub repository to open PRs against `generator/`. The demo's repository is `Coolhand-Labs/qa-workflow-structure` (private); connecting it is done by an admin of that repository in Coolhand, and the local commits must be pushed first.
+- **Pull requests.** Coolhand needs access to the GitHub repository to open PRs against `generator/`. The demo's repository is `Coolhand-Labs/qa-workflow-structure` (private); the commits are pushed to it (Oct 22, 2026) and we have write access. What remains is for an admin of that repository to connect it in Coolhand.
 - Plan tier. Free allows 5 suggestions/week and charges $2 per PR, which is likely enough for a demo.
 
 ## Test plan template
