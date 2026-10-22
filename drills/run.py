@@ -314,10 +314,27 @@ def drill_self_check_cap():
     check(any("3 rounds" in c and "unresolved blocker" in c for c in comments(key)), "announcement says the cap was hit")
 
 
+def drill_policy_warning():
+    key, ticket_id = new_story("stories/13-narcotic-prescription.md")
+    issue = agent.call("GET", f"/rest/api/2/issue/{key}?fields=description")[1]
+    set_description(key, issue["fields"]["description"] + "\n\n[drill:policy]")
+    check(transition(key, START), f"Start Test Planning on {key}")
+    check(wait(lambda: status(key) == "In Review", "plan posted"), "plan posted despite the conflict")
+    check(runs(ticket_id)[0][0] == "posted", f"posted without a fix round {runs(ticket_id)}")
+    url = fields(key, "attachment")["attachment"][0]["content"]
+    plan = urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Bearer {agent.token}"})).read().decode()
+    warning = plan.find("## WARNING: possible company policy conflicts")
+    check(-1 < warning < plan.find("## 1. Scope"), "warning comes before the plan's first section")
+    check(plan.count("RX-4") >= 2, "warning lists the writer's and the critic's conflicts")
+    check(any(c.startswith("*WARNING: this plan may be invalid.*") for c in comments(key)),
+          "announcement comment leads with the warning")
+
+
 DRILLS = {
     "duplicate": drill_duplicate, "kill-run": drill_kill_run, "late-finish": drill_late_finish,
     "cutoff": drill_cutoff, "webhooks-off": drill_webhooks_off, "db-down": drill_db_down,
     "no-feedback": drill_no_feedback, "self-check-cap": drill_self_check_cap,
+    "policy-warning": drill_policy_warning,
 }
 
 

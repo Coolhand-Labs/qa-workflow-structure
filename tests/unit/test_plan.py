@@ -74,5 +74,19 @@ def test_parse_plan_inverts_assemble():
     from app.agent.plan import parse_plan
     blockers = [Finding("CR-3", "Blocker", "actors", "Not a DemoCare role.")]
     minors = [Finding("CR-5", "Minor", "scenarios", "S2 is vague.")]
-    markdown = assemble("QA-9", "Cancel a visit", 2, "2026-10-21 12:00 UTC", dict(GOOD, reviewer_notes="None"), blockers, minors)
+    markdown = assemble("QA-9", "Cancel a visit", 2, "2026-10-21 12:00 UTC", dict(GOOD, reviewer_notes="None"), blockers, minors,
+                        ["S1 expects a narcotic prescription to succeed (RX-4)."])
     assert parse_plan(markdown) == GOOD
+
+
+def test_policy_conflicts_come_first():
+    blocker = Finding("CR-3", "Blocker", "actors", "Not a DemoCare role.")
+    text = assemble("QA-2", "Formulary", 1, "now", dict(GOOD, reviewer_notes="None"), [blocker], [],
+                    ["S1 expects a narcotic prescription to succeed (RX-4)."])
+    warning = text.index("## WARNING: possible company policy conflicts")
+    assert warning < text.index("## Unresolved critic blockers") < text.index("## 1. Scope")
+    assert "narcotic" in text[warning:text.index("## Unresolved")] and "may be invalid" in text
+
+
+def test_no_warning_without_conflicts():
+    assert "WARNING" not in assemble("QA-1", "Book", 1, "now", dict(GOOD, reviewer_notes="None"), [], [])

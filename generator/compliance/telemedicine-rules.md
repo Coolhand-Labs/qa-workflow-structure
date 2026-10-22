@@ -4,6 +4,10 @@
 > this demo. They give the agent realistic compliance areas to test against.
 > They don't describe any real jurisdiction's law.
 
+Within the demo, these rules are **DemoCare company policy**. A plan that
+treats a violation as allowed (rather than testing that DemoCare refuses
+it) is flagged at the top as possibly invalid (critic check CR-6).
+
 Each rule is a source of test scenarios, but only when a story's scope
 touches its area. A story that doesn't go near an area gets no scenarios
 for it.

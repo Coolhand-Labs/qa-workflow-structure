@@ -126,6 +126,38 @@ def test_critic_and_fix_rounds_see_the_review_comments():
         assert "One patient needs Aetna insurance." in request.task, request.purpose
 
 
+def flag(finding="S1 expects a narcotic prescription to succeed (RX-4)."):
+    return {"check": "CR-6", "section": "scenarios", "finding": finding}
+
+
+def test_policy_conflicts_from_writer_and_critic_reach_the_result_without_a_fix_round():
+    draft = plan(policy_conflicts=["The story asks for a narcotic prescription (RX-4)."])
+    model = ScriptedModel(generate=[draft], critic=[{"findings": [flag()]}])
+    result = generate_plan(TICKET, model)
+    assert [r.purpose for r in model.requests] == ["generate", "critic"] and not result.blockers
+    assert len(result.policy_conflicts) == 2 and all("RX-4" in c for c in result.policy_conflicts)
+    assert "policy_conflicts" not in result.sections
+
+
+def test_policy_conflicts_follow_the_final_plan():
+    # The fix round's writer says the conflict is gone and the last critic agrees.
+    draft = plan(policy_conflicts=["S1 books an unlicensed provider (LIC-1)."])
+    model = ScriptedModel(generate=[draft], fix=[plan(policy_conflicts=[])],
+                          critic=[{"findings": [flag("S1 books an unlicensed provider (LIC-1)."),
+                                                blocker()["findings"][0]]}, {"findings": []}])
+    result = generate_plan(TICKET, model)
+    assert result.iterations == 2 and result.policy_conflicts == []
+
+
+def test_announcement_leads_with_the_policy_warning():
+    from app.agent.generate import Result
+    from app.agent.run import announcement
+    result = Result(dict(GOOD), policy_conflicts=["S1 expects a narcotic prescription to succeed (RX-4)."])
+    text = announcement(1, "test-plan-QA-2-v1.md", result, None)
+    assert text.startswith("*WARNING: this plan may be invalid.*") and "RX-4" in text
+    assert "WARNING" not in announcement(1, "test-plan-QA-2-v1.md", Result(dict(GOOD)), None)
+
+
 def test_generate_mode_checks_against_the_story_only():
     model = ScriptedModel(generate=[plan()], critic=[{"findings": []}])
     generate_plan(TICKET, model)

@@ -69,7 +69,7 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
         version = coord.next_plan_version(conn, ticket.id)
         generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         markdown = assemble(ticket.key, ticket.summary, version, generated_at,
-                            result.sections, result.blockers, result.minors)
+                            result.sections, result.blockers, result.minors, result.policy_conflicts)
         filename = f"test-plan-{ticket.key}-v{version}.md"
         attachment_id = jira.attach(ticket.key, filename, markdown.encode())
         coord.record_plan_version(conn, ticket.id, ticket.key, version, run_id, attachment_id, result.request_id)
@@ -90,6 +90,7 @@ def run_agent(ctx, ticket, run_id: uuid.UUID) -> str:
         log.info("run finished", extra={"fields": {"ticket": ticket.key, "run_id": str(run_id), "outcome": outcome,
                                                   "mode": "revise" if revision else "generate", "version": version,
                                                   "iterations": result.iterations,
+                                                  "policy_conflicts": len(result.policy_conflicts),
                                                   "seconds": round((datetime.now(timezone.utc) - started).total_seconds())}})
         return outcome
     except Exception:
@@ -115,6 +116,11 @@ def announcement(version, filename, result, revision) -> str:
             excerpt = excerpt if len(excerpt) <= 120 else excerpt[:117] + "..."
             lines.append(f"* *{comment.author}:* \"{excerpt}\"\n** {answers.get(cid, 'No response was given for this comment.')}")
         text += "\n\nReview comments and how this version handles them:\n" + "\n".join(lines)
+    if result.policy_conflicts:
+        warning = ("*WARNING: this plan may be invalid.* It may conflict with DemoCare company policy:\n"
+                   + "\n".join(f"* {c}" for c in result.policy_conflicts)
+                   + "\nThe same list is at the top of the plan.")
+        text = f"{warning}\n\n{text}"
     if result.blockers:
         text += (f"\n\nThe self-check stopped after {result.iterations} rounds with "
                  f"{len(result.blockers)} unresolved blocker(s), listed at the top of the plan.")

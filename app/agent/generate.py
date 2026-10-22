@@ -22,7 +22,10 @@ from app.agent.plan import GENERATION_ORDER, Finding, acceptance_criteria, struc
 log = logging.getLogger("agent.generate")
 
 GENERATOR_DIR = pathlib.Path(__file__).resolve().parents[2] / "generator"
-CRITIC_SEVERITY = {"CR-1": "Blocker", "CR-2": "Blocker", "CR-3": "Blocker", "CR-4": "Minor", "CR-5": "Minor"}
+# A Flag never triggers a fix round (the story itself may ask for the
+# conflict); it is shown at the very top of the plan for the reviewer.
+CRITIC_SEVERITY = {"CR-1": "Blocker", "CR-2": "Blocker", "CR-3": "Blocker", "CR-4": "Minor", "CR-5": "Minor",
+                   "CR-6": "Flag"}
 
 SECTIONS_SCHEMA = {
     "type": "object",
@@ -34,8 +37,17 @@ SECTIONS_SCHEMA = {
         "actors": {"type": "string", "description": "Body of section 3: the actors table."},
         "teardown": {"type": "string", "description": "Body of section 5, Teardown: numbered steps."},
         "reviewer_notes": {"type": "string", "description": "Anything the reviewer should know, or 'None'."},
+        "policy_conflicts": {
+            "type": "array",
+            "description": "Every place where the story, a review comment or this plan treats as allowed something "
+                           "company policy (the compliance rules) forbids, for example prescribing a narcotic or a "
+                           "patient seeing a provider not licensed in their current location state. One or two "
+                           "sentences each, naming the rule. Empty if none. A scenario checking that DemoCare "
+                           "refuses the forbidden thing is not a conflict.",
+            "items": {"type": "string"},
+        },
     },
-    "required": ["scope", "scenarios", "preconditions", "actors", "teardown", "reviewer_notes"],
+    "required": ["scope", "scenarios", "preconditions", "actors", "teardown", "reviewer_notes", "policy_conflicts"],
     "additionalProperties": False,
 }
 
@@ -94,11 +106,13 @@ Write the sections in this order, because each one feeds the next: Scope, then S
 - Test actors and data contains only actors the scenarios use, with only the attributes they rely on. Values you make up yourself follow the fake-data conventions.
 - Teardown removes every actor and everything the scenarios created, naming each actor.
 
+The compliance rules are DemoCare company policy. If the story, a review comment or your own plan treats as allowed something they forbid (for example a narcotic prescription, or a patient booking a provider who isn't licensed in their current location state), still write the plan, and list each conflict in policy_conflicts so the reviewer sees at once that the plan may be invalid. Scenarios that check DemoCare refuses the forbidden thing are good testing, not conflicts.
+
 Return each section's body as Markdown without its heading."""
 
 CRITIC_SYSTEM = """You review test plans for DemoCare, a fictional telemedicine platform, before a human reviewer sees them. You did not write the plan; judge it with fresh eyes.
 
-Apply only the critic checks CR-1 to CR-5 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, its review comments, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem none of them describe doesn't exist.
+Apply only the critic checks CR-1 to CR-6 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, its review comments, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem none of them describe doesn't exist.
 
 Data values are not yours to judge. Never report a finding about a value the story or a reviewer gave, such as an insurance carrier name or a member ID, and never ask for one to be changed or removed.
 Report only real problems, each tied to one check and the section that needs to change. If the plan is good, return no findings."""
@@ -122,6 +136,7 @@ class Result:
     missing_criteria: bool = False
     responses: list[dict] = field(default_factory=list)     # revise mode: {"comment": "R1", "response": ...}
     request_id: str | None = None   # the Claude call that last changed the sections; Coolhand feedback attaches here
+    policy_conflicts: list[str] = field(default_factory=list)   # shown first in the plan and the Jira comment
 
 
 def reference_material() -> str:
@@ -207,23 +222,34 @@ def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time
     minors: list[Finding] = []
     for iteration in range(1, max_iterations + 1):
         blockers = structural_findings(sections, criteria)
+        flags: list[Finding] = []
         if not blockers:
             critic, _ = ask(model, llm_module.Request(
                 "critic", CRITIC_SYSTEM, reference, f"{check_task}\n\nThe plan to review:\n\n{plan_text(sections)}", CRITIC_SCHEMA))
             found = [Finding(f["check"], CRITIC_SEVERITY[f["check"]], f["section"], f["finding"]) for f in critic["findings"]]
             blockers = [f for f in found if f.severity == "Blocker"]
             minors = [f for f in found if f.severity == "Minor"]
+            flags = [f for f in found if f.severity == "Flag"]
         log.info("self-check", extra={"fields": {"ticket": ticket.key, "iteration": iteration,
                                                  "blockers": len(blockers), "minors": len(minors)}})
         if not blockers:
-            return Result(sections, [], minors, iteration, not criteria, responses, request_id)
+            return result(sections, [], minors, flags, iteration, not criteria, responses, request_id)
         out_of_time = clock() - started > time_budget_s
         if iteration == max_iterations or out_of_time:
             log.warning("self-check limit reached with blockers", extra={"fields": {
                 "ticket": ticket.key, "iteration": iteration, "out_of_time": out_of_time}})
-            return Result(sections, blockers, minors, iteration, not criteria, responses, request_id)
+            return result(sections, blockers, minors, flags, iteration, not criteria, responses, request_id)
         sections, request_id = fix_round(model, reference, check_task, sections, blockers)
     raise AssertionError("unreachable")
+
+
+def result(sections, blockers, minors, flags, iteration, missing_criteria, responses, request_id) -> Result:
+    """Both sources of policy conflicts go to the top: the writer's own and the critic's CR-6 flags."""
+    sections = dict(sections)
+    conflicts = [f"{c.strip()} (found by the plan writer)" for c in sections.pop("policy_conflicts", []) if c.strip()]
+    conflicts += [f"{f.finding} (found by the critic, {f.section})" for f in flags]
+    return Result(sections, blockers, minors, iteration, missing_criteria, responses, request_id,
+                  list(dict.fromkeys(conflicts)))
 
 
 def fix_round(model, reference, task, sections, blockers) -> tuple[dict, str | None]:
@@ -235,4 +261,6 @@ def fix_round(model, reference, task, sections, blockers) -> tuple[dict, str | N
                f"Change only these sections: {', '.join(sorted(flagged))}. Return every section; "
                f"return the others exactly as they are.")
     fixed, request_id = ask(model, llm_module.Request("fix", GENERATOR_SYSTEM, reference, request, SECTIONS_SCHEMA))
-    return {name: (fixed[name] if name in flagged else sections[name]) for name in sections}, request_id
+    # The writer re-declares policy conflicts for the whole plan on every call.
+    kept = {name: (fixed[name] if name in flagged else sections[name]) for name in sections}
+    return dict(kept, policy_conflicts=fixed.get("policy_conflicts", [])), request_id

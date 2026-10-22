@@ -51,7 +51,7 @@ Other commands:
 | `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Uses whatever model the listener runs (about 15 cents on Sonnet; free with `LLM_MODE=stub` in `.env` and `make demo` again). |
 | `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
 | `make smoke-redundancy` | Sends one webhook 11 times across both listener copies (expects exactly one run), then stops one copy and checks the next webhook still gets a plan. Generates two plans with whatever model the listener runs; `make drill-duplicate` runs the same checks for free. |
-| `make drills` | Run every failure drill (about 10 minutes, free: stub model and short timings, restored afterwards). `make drill-<name>` runs one: `duplicate`, `kill-run`, `late-finish`, `cutoff`, `webhooks-off`, `db-down`, `no-feedback`, `self-check-cap`. See [`drills/run.py`](drills/run.py) for what each one checks. |
+| `make drills` | Run every failure drill (about 10 minutes, free: stub model and short timings, restored afterwards). `make drill-<name>` runs one: `duplicate`, `kill-run`, `late-finish`, `cutoff`, `webhooks-off`, `db-down`, `no-feedback`, `self-check-cap`, `policy-warning`. See [`drills/run.py`](drills/run.py) for what each one checks. |
 | `make metrics` | Check the success criteria against what has happened so far: every story got a run, webhook pickup time, no duplicate work, run times, and plan quality (from Jira's history and the coordination database) |
 | `make smoke-jira` | Check the Jira configuration end to end: walks a throwaway story through every transition and checks permissions, comments and signed webhooks. Needs `python3` on the host. Run it only while the listener is stopped (`docker compose stop listener listener-app`), because it briefly takes the listener's place. |
 
@@ -121,7 +121,7 @@ Everything the agent reads lives in [`generator/`](generator/). It's all fiction
 
 ### Stories
 
-[`stories/`](stories/) has 12 fictional seed stories: some with acceptance criteria and some without, some touching compliance areas and some not. The first line of a file is the story's title and the rest is its description; `<!-- comments -->` are notes for people and are stripped before the story reaches Jira. `12-pharmacist-review.md` is built to fail the critic (DemoCare has no pharmacist role) and is used by a failure drill.
+[`stories/`](stories/) has 13 fictional seed stories: some with acceptance criteria and some without, some touching compliance areas and some not. The first line of a file is the story's title and the rest is its description; `<!-- comments -->` are notes for people and are stripped before the story reaches Jira. `12-pharmacist-review.md` is built to fail the critic (DemoCare has no pharmacist role) and is used by a failure drill. `13-narcotic-prescription.md` asks for something company policy forbids (DemoCare never prescribes narcotics), so its plan opens with a WARNING section and the Jira comment does too.
 
 To write your own, copy one of these files, then `make story FILE=stories/<your-file>.md`. Or create a story in the Jira UI.
 

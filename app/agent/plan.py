@@ -93,9 +93,17 @@ def _dedupe(findings):
     return out
 
 
-def assemble(ticket_key, summary, version, generated_at, sections, blockers, minors) -> str:
+POLICY_HEADING = "## WARNING: possible company policy conflicts"
+
+
+def assemble(ticket_key, summary, version, generated_at, sections, blockers, minors, policy_conflicts=()) -> str:
     out = [f"# Test plan: {ticket_key} {summary}", "",
            f"**Story:** {ticket_key} · **Plan version:** {version} · **Generated:** {generated_at}", ""]
+    if policy_conflicts:
+        out += [POLICY_HEADING, "",
+                "**This plan may be invalid.** The story, a review comment or the plan treats as allowed something "
+                "DemoCare company policy forbids. Check each item before passing this plan.", ""]
+        out += [f"- {c}" for c in policy_conflicts] + [""]
     if blockers:
         out += ["## Unresolved critic blockers", "",
                 "The self-check reached its limit with these blockers remaining. The reviewer decides whether they matter.", ""]
@@ -115,7 +123,7 @@ def parse_plan(markdown: str) -> dict:
 
     A revise run starts from the plan version the reviewer read, as stored
     in Jira. The Unresolved critic blockers and Reviewer notes sections are
-    recomputed on every run, so they aren't returned.
+    recomputed on every run, as are the policy conflicts, so they aren't returned.
     """
     headings = {f"## {heading}": key for key, heading in TEMPLATE_ORDER}
     sections, current, lines = {}, None, []
