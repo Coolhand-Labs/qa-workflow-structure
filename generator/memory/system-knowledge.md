@@ -87,8 +87,8 @@ this file only through a pull request (see "Generator memory" in the plan).
 ## E-Prescribing
 
 ### SK-035 The approved formulary
-- **Fact:** E-Prescribing offers only medications on DemoCare's approved formulary. The formulary never includes narcotics, so no provider can prescribe one, whatever their prescribing rights.
-- **Why:** Prescribing scenarios need formulary and non-formulary medications, and a narcotic as a negative case. Use generic test names (for example "Test Medication A (formulary)").
+- **Fact:** E-Prescribing offers only medications on DemoCare's approved formulary. By company policy DemoCare never prescribes narcotics, so the formulary never includes them and no provider can prescribe one, whatever their prescribing rights. The formulary does include non-narcotic controlled substances (for example for behavioral health), which only providers with controlled-substance rights can prescribe (RX-2).
+- **Why:** "Controlled substance" and "narcotic" are not the same thing here: a provider with controlled-substance rights can prescribe a non-narcotic controlled substance but never a narcotic. Prescribing scenarios need formulary and non-formulary medications, and a narcotic as a negative case, including for a provider with controlled-substance rights. Use generic test names (for example "Test Medication A (formulary)").
 - **Tags:** e-prescribing
 - **Source:** product owner, Oct 22, 2026
 

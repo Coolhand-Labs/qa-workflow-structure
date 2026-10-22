@@ -24,9 +24,9 @@ for it.
 ## E-prescribing (RX)
 
 - **RX-1** Only providers with prescribing rights can send prescriptions, and only to patients they've had a visit with.
-- **RX-2** Controlled substances need a provider with a controlled-substance registration and a completed video visit (not a phone or chat visit).
+- **RX-2** Controlled substances (non-narcotic only, see RX-4; for example for behavioral health) need a provider with a controlled-substance registration and a completed video visit (not a phone or chat visit).
 - **RX-3** Every prescription is sent electronically to the patient's chosen pharmacy and recorded in the visit record.
-- **RX-4** Providers can prescribe only medications on the approved formulary. The formulary never includes narcotics.
+- **RX-4** Providers can prescribe only medications on the approved formulary. By company policy DemoCare never prescribes narcotics, so the formulary never includes them. It does include non-narcotic controlled substances, which still follow RX-2.
 
 ## Data handling (DATA)
 

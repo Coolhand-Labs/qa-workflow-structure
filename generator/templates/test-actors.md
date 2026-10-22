@@ -39,7 +39,7 @@ Attributes that commonly matter:
 - **Specialty**, and whether it is offered by video.
 - **Licensed states**, each with an expiry: active, expiring soon, or expired.
 - **Credentialing status:** credentialed, pending or suspended.
-- **Prescribing rights:** none, standard, controlled substances (needs a TEST- DEA registration).
+- **Prescribing rights:** none, standard, controlled substances (non-narcotic only; needs a TEST- DEA registration). No provider can prescribe narcotics.
 - **Availability:** working hours in the provider's own time zone.
 
 ## Ops personnel
