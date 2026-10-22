@@ -49,11 +49,10 @@ def test_undefined_unused_and_not_torn_down_actors():
     assert {"ST-3", "ST-5"} <= checks
 
 
-def test_fake_data_violations():
-    plan = dict(GOOD, actors=GOOD["actors"].replace("test.patient.alpha@example.com", "jane@gmail.com")
-                .replace("TEST-MBR-0001", "MBR-123456"))
-    problems = [f.finding for f in structural_findings(plan, []) if f.check == "ST-6"]
-    assert any("jane@gmail.com" in p for p in problems) and any("MBR-123456" in p for p in problems)
+def test_data_values_are_never_findings():
+    # Keeping PHI/PII out is the people's job; values they give reach the plan unchanged.
+    plan = dict(GOOD, actors=GOOD["actors"].replace("TEST-MBR-0001", "Aetna, MBR-123456"))
+    assert structural_findings(plan, []) == []
 
 
 def test_empty_section_is_a_blocker():

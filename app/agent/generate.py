@@ -85,18 +85,22 @@ CRITIC_SCHEMA = {
 GENERATOR_SYSTEM = """You write test plans for DemoCare, a fictional telemedicine platform. Each plan is for one Jira user story and will be read by a QA reviewer and run later by a tester.
 
 Work from the reference material that follows: the test plan template, the test actor rules, the telemedicine compliance rules, the critic checklist your plan will be judged against, example plans that show what good looks like, and system knowledge about DemoCare. Facts about DemoCare come from that material and from the story and its review comments; if none of them describe something, it doesn't exist in DemoCare.
+
+Values the story or a reviewer gives, such as an insurance carrier name or a member ID, go into the plan exactly as given. Never replace, rename or remove them. Keeping personal data out of tickets is the people's job, not yours.
 Write the sections in this order, because each one feeds the next: Scope, then Scenarios, then Preconditions, then Test actors and data, then Teardown.
 - Scope decides everything else. Name the compliance areas the story touches, and only those; a story that doesn't touch an area gets no scenarios for it.
 - Scenarios cover every acceptance criterion by its number (AC1, AC2, ...) on a **Covers:** line, and every in-scope compliance rule by its ID. Include negative and edge paths. List the actors each scenario uses on an **Actors:** line, using exactly the names from the actors table, separated by commas.
 - Preconditions name the environment and every DemoCare subsystem the scenarios need.
-- Test actors and data contains only actors the scenarios use, with only the attributes they rely on, following the fake-data conventions exactly.
+- Test actors and data contains only actors the scenarios use, with only the attributes they rely on. Values you make up yourself follow the fake-data conventions.
 - Teardown removes every actor and everything the scenarios created, naming each actor.
 
-Return each section's body as Markdown without its heading. All data is fictional; never use anything that looks like real personal data."""
+Return each section's body as Markdown without its heading."""
 
 CRITIC_SYSTEM = """You review test plans for DemoCare, a fictional telemedicine platform, before a human reviewer sees them. You did not write the plan; judge it with fresh eyes.
 
 Apply only the critic checks CR-1 to CR-5 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, its review comments, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem none of them describe doesn't exist.
+
+Data values are not yours to judge. Never report a finding about a value the story or a reviewer gave, such as an insurance carrier name or a member ID, and never ask for one to be changed or removed.
 Report only real problems, each tied to one check and the section that needs to change. If the plan is good, return no findings."""
 
 

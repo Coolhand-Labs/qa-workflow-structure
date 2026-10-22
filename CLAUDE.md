@@ -11,7 +11,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 ## Ground rules from the plan
 
 - **Writes plans only.** The system never executes test plans.
-- **No PHI or PII**, ever, in stories, comments, actors or examples. All data is fictional and follows the fake-data conventions in the plan's "Demo content" section (`example.com` emails, 555-01xx phones, `TEST-` IDs).
+- **No PHI or PII**, ever, in stories, comments, actors or examples. All data is fictional and follows the fake-data conventions in the plan's "Demo content" section (`example.com` emails, 555-01xx phones, `TEST-` IDs). This binds the content we write; at runtime the system never polices what people enter (values they give, like a carrier or member ID, reach the plan unchanged).
 - **Dummy content only.** We write our own concise best-practice templates, compliance rules and examples. No client materials, skills library or existing agents; `generator/` and `app/agent/` are the sample agent areas.
 - **Claude never touches Jira directly.** Our Python code does all Jira I/O; Claude receives context and returns text.
 - **One command to run.** A fresh clone plus `.env` keys and `make demo` must give a running Jira (Data Center in Docker, timebomb license) and the full system.

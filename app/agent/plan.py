@@ -18,13 +18,6 @@ TEMPLATE_ORDER = [
     ("teardown", "5. Teardown"),
 ]
 
-# Fake-data conventions (generator/templates/test-actors.md).
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PHONE = re.compile(r"\b\d{3}-\d{4}\b")
-SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-IDENTIFIER = re.compile(r"\b(?:[A-Z]+-)*(?:MBR|LIC|NPI|DEA|RX)(?:-[A-Z]+)*-\d{3,}\b")
-
-
 @dataclass(frozen=True)
 class Finding:
     check: str        # e.g. ST-2 or CR-1
@@ -88,20 +81,7 @@ def structural_findings(sections: dict, criteria: list[str]) -> list[Finding]:
             findings.append(Finding("ST-4", "Blocker", "actors", f"Actor {name!r} isn't used by any scenario."))
         if name not in sections.get("teardown", ""):
             findings.append(Finding("ST-5", "Blocker", "teardown", f"Actor {name!r} isn't removed in Teardown."))
-
-    for name in GENERATION_ORDER:
-        for problem in fake_data_problems(sections.get(name) or ""):
-            findings.append(Finding("ST-6", "Blocker", name, problem))
     return _dedupe(findings)
-
-
-def fake_data_problems(text: str) -> list[str]:
-    problems = [f"Email {e} isn't on example.com." for e in EMAIL.findall(text) if not e.endswith("@example.com")]
-    problems += [f"Phone {p} is outside 555-0100 to 555-0199." for p in PHONE.findall(text)
-                 if not re.fullmatch(r"555-01\d\d", p)]
-    problems += ["Something looks like a social security number."] if SSN.search(text) else []
-    problems += [f"Identifier {i} needs the TEST- prefix." for i in IDENTIFIER.findall(text) if not i.startswith("TEST-")]
-    return problems
 
 
 def _dedupe(findings):

@@ -18,7 +18,6 @@ into the plan's Reviewer notes for the reviewer to weigh.
 | ST-3 | Every actor a scenario uses is defined in Test actors and data. |
 | ST-4 | Every actor defined is used by at least one scenario. |
 | ST-5 | Every actor defined is removed in Teardown. |
-| ST-6 | Test data follows the fake-data conventions in `templates/test-actors.md`. |
 
 ## Critic checks (judgment)
 
@@ -26,6 +25,6 @@ into the plan's Reviewer notes for the reviewer to weigh.
 | --- | --- | --- | --- |
 | CR-1 | Coverage | Every acceptance criterion (where present) and every in-scope compliance area has a scenario that genuinely exercises it, not just names it. | Blocker |
 | CR-2 | Required subsystems | Preconditions name the environment and every DemoCare subsystem the scenarios need. | Blocker |
-| CR-3 | Actor realism | Actors have the attributes the scenarios rely on, and nothing that doesn't exist in DemoCare (`memory/system-knowledge.md`, the story, or its review comments). | Blocker |
+| CR-3 | Actor realism | Actors have the attributes the scenarios rely on, and nothing that doesn't exist in DemoCare (`memory/system-knowledge.md`, the story, or its review comments). Never a finding about a data value the story or a reviewer gave, such as a carrier name or member ID. | Blocker |
 | CR-4 | Negative and edge paths | Failure cases are covered, not just happy paths (for example an unlicensed provider, expired consent, a dropped connection mid-visit). | Minor |
 | CR-5 | Specificity | Steps and expected results are concrete enough to run without asking. | Minor |

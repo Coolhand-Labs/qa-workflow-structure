@@ -1,17 +1,17 @@
 # Test actors: best practices for telemedicine test users
 
-How to specify the fake users a test plan needs. Short on purpose: each rule
-exists because getting it wrong makes a test fail for the wrong reason or
-puts something that looks like real personal data into a ticket.
+How to specify the test users a test plan needs. Short on purpose: each rule
+exists because getting it wrong makes a test fail for the wrong reason.
 
 ## Rules for every actor
 
 1. **Create only what the scenarios use.** Every actor in the plan appears in at least one scenario.
 2. **Specify only the attributes the scenarios rely on.** If a scenario depends on the patient's state of residence, say so; don't list a full profile.
 3. **Scoped to one plan.** Actors are created for this plan and removed in Teardown. Never reuse shared fixtures across plans.
-4. **Realistic, but obviously fake.** Attributes must exist in DemoCare (see `memory/system-knowledge.md`), but values must never look like real personal data.
+4. **Use what the story and reviewers give, exactly.** If the story or a review comment names a value (an insurance carrier, a member ID, a state), the plan uses it as written: never swap it for a made-up one or drop it. Keeping personal data out of tickets is the people's job; the plan doesn't police it.
+5. **Make up the rest with the conventions below.** Attributes must exist in DemoCare (see `memory/system-knowledge.md`) or be named by the story or a reviewer.
 
-## Fake-data conventions
+## Fake-data conventions (for values you make up)
 
 | Kind of data | Convention | Example |
 | --- | --- | --- |
