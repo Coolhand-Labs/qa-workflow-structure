@@ -55,8 +55,11 @@ def test_returns_parsed_json_and_sends_cached_reference():
     assert sent["model"] == "claude-sonnet-5-5"
     assert sent["thinking"] == {"type": "adaptive"}
     # The fixed metadata label, then the cached reference: the prefix is the same for every call.
-    assert sent["system"][0] == {"type": "text", "text": llm.METADATA_BLOCK}
-    assert sent["system"][1] == {"type": "text", "text": "reference material", "cache_control": {"type": "ephemeral"}}
+    assert sent["system"][0] == {
+        "type": "text", 
+        "text": f"{llm.METADATA_BLOCK}\n\nreference material", 
+        "cache_control": {"type": "ephemeral"}
+    }
 
 
 def test_every_call_is_labelled_for_coolhand_both_ways():
