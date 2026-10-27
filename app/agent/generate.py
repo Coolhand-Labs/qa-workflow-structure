@@ -147,6 +147,9 @@ def reference_material() -> str:
     return "\n\n".join(parts)
 
 
+REFERENCE_MATERIAL = reference_material()
+
+
 def story_task(ticket, criteria) -> str:
     lines = [f"Story {ticket.key}: {ticket.summary}", "", ticket.description.strip() or "(no description)", ""]
     if criteria:
@@ -206,7 +209,7 @@ def ask(model, request) -> tuple[dict, str | None]:
 def generate_plan(ticket, model, max_iterations=3, time_budget_s=600, clock=time.monotonic,
                   revision: Revision | None = None) -> Result:
     started = clock()
-    reference = reference_material()
+    reference = REFERENCE_MATERIAL
     criteria = acceptance_criteria(ticket.description)
     task = story_task(ticket, criteria)
 

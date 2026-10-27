@@ -82,13 +82,15 @@ class ClaudeLLM:
                 output_config={"effort": self.effort,
                                "format": {"type": "json_schema", "schema": with_metadata(request.schema)}},
                 system=[
-                    {"type": "text", "text": METADATA_BLOCK},
-                    # The generator material is identical for every call until a PR
-                    # changes it, so it comes next and is cached. The output schema is
-                    # part of the cached prefix, so each call type (generate and fix,
-                    # revise, critic) keeps its own cache entry, reused for 5 minutes.
-                    {"type": "text", "text": request.reference, "cache_control": {"type": "ephemeral"}},
-                    {"type": "text", "text": request.system},
+                    {
+                        "type": "text",
+                        "text": f"{METADATA_BLOCK}\n\n{request.reference}",
+                        "cache_control": {"type": "ephemeral"}
+                    },
+                    {
+                        "type": "text",
+                        "text": request.system
+                    }
                 ],
                 messages=[{"role": "user", "content": request.task}],
             ) as stream:
