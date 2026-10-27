@@ -54,9 +54,27 @@ def test_returns_parsed_json_and_sends_cached_reference():
     assert model.complete(REQUEST) == {"ok": True, "_request_id": "req_test"}
     assert sent["model"] == "claude-sonnet-5-5"
     assert sent["thinking"] == {"type": "adaptive"}
-    assert sent["output_config"]["format"]["schema"] == {"type": "object"}
-    # The reference goes first so every call type shares one cached prefix.
-    assert sent["system"][0] == {"type": "text", "text": "reference material", "cache_control": {"type": "ephemeral"}}
+    # The fixed metadata label, then the cached reference: the prefix is the same for every call.
+    assert sent["system"][0] == {"type": "text", "text": llm.METADATA_BLOCK}
+    assert sent["system"][1] == {"type": "text", "text": "reference material", "cache_control": {"type": "ephemeral"}}
+
+
+def test_every_call_is_labelled_for_coolhand_both_ways():
+    assert "<company>DemoCare</company>" in llm.METADATA_BLOCK
+    assert "<category>QA</category>" in llm.METADATA_BLOCK
+    assert "<agent>QA test plan agent</agent>" in llm.METADATA_BLOCK
+    schema = llm.with_metadata({"type": "object", "properties": {"findings": {"type": "array"}}, "required": ["findings"]})
+    assert list(schema["properties"]) == ["request_metadata", "findings"]
+    assert schema["required"] == ["request_metadata", "findings"]
+    label = schema["properties"]["request_metadata"]["properties"]
+    assert {k: v["enum"] for k, v in label.items()} == {
+        "company": ["DemoCare"], "category": ["QA"], "agent": ["QA test plan agent"]}
+
+
+def test_the_label_is_removed_from_the_answer():
+    model, sent = claude(message('{"request_metadata": {"company": "DemoCare"}, "findings": []}'))
+    assert model.complete(REQUEST) == {"findings": [], "_request_id": "req_test"}
+    assert "request_metadata" in sent["output_config"]["format"]["schema"]["properties"]
 
 
 @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])

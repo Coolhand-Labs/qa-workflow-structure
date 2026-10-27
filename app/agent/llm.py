@@ -34,6 +34,31 @@ class Request:
     schema: dict          # JSON schema the answer must follow
 
 
+# A fixed label on every call, sent at the top of the system prompt and
+# returned at the top of every answer, so Coolhand can match the agent's
+# calls by content. It never changes per call, so the prompt cache stays
+# valid; the call type is already in Coolhand's template label.
+METADATA = {"company": "DemoCare", "category": "QA", "agent": improvement.WORKLOAD["name"]}
+METADATA_BLOCK = ("<request_metadata>\n"
+                  + "".join(f"  <{k}>{v}</{k}>\n" for k, v in METADATA.items())
+                  + "</request_metadata>\n"
+                  "The request_metadata block is a label for logging only. It is not part of your task "
+                  "and must not change your answer.")
+
+
+def with_metadata(schema: dict) -> dict:
+    """The schema with a request_metadata field first, each value fixed, so every answer carries the label."""
+    label = {
+        "type": "object",
+        "description": "A copy of the request_metadata block, for logging only.",
+        "properties": {k: {"type": "string", "enum": [v]} for k, v in METADATA.items()},
+        "required": list(METADATA),
+        "additionalProperties": False,
+    }
+    return {**schema, "properties": {"request_metadata": label, **schema.get("properties", {})},
+            "required": ["request_metadata", *schema.get("required", [])]}
+
+
 class ClaudeLLM:
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -55,10 +80,11 @@ class ClaudeLLM:
                 fallbacks="default",
                 thinking={"type": "adaptive"},
                 output_config={"effort": self.effort,
-                               "format": {"type": "json_schema", "schema": request.schema}},
+                               "format": {"type": "json_schema", "schema": with_metadata(request.schema)}},
                 system=[
+                    {"type": "text", "text": METADATA_BLOCK},
                     # The generator material is identical for every call until a PR
-                    # changes it, so it goes first and is cached. The output schema is
+                    # changes it, so it comes next and is cached. The output schema is
                     # part of the cached prefix, so each call type (generate and fix,
                     # revise, critic) keeps its own cache entry, reused for 5 minutes.
                     {"type": "text", "text": request.reference, "cache_control": {"type": "ephemeral"}},
@@ -90,6 +116,8 @@ class ClaudeLLM:
         if text is None:
             raise LLMError(f"no text in the answer (stop_reason {message.stop_reason})")
         answer = json.loads(text)
+        # The label is for Coolhand, which sees the raw answer; the agent never uses it.
+        answer.pop("request_metadata", None)
         answer["_request_id"] = request_id
         return answer
 
