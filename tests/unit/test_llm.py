@@ -60,6 +60,10 @@ def test_returns_parsed_json_and_sends_cached_reference():
         "text": f"{llm.METADATA_BLOCK}\n\nreference material", 
         "cache_control": {"type": "ephemeral"}
     }
+    assert sent["system"][1] == {
+        "type": "text",
+        "text": "instructions"
+    }
 
 
 def test_every_call_is_labelled_for_coolhand_both_ways():

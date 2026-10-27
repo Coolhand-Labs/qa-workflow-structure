@@ -86,9 +86,13 @@ class ClaudeLLM:
                         "type": "text",
                         "text": f"{METADATA_BLOCK}\n\n{request.reference}",
                         "cache_control": {"type": "ephemeral"}
+                    },
+                    {
+                        "type": "text",
+                        "text": request.system
                     }
                 ],
-                messages=[{"role": "user", "content": f"{request.system}\n\n{request.task}"}],
+                messages=[{"role": "user", "content": request.task}],
             ) as stream:
                 message = stream.get_final_message()
                 request_id = stream.request_id
