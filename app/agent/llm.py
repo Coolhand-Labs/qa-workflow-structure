@@ -16,6 +16,7 @@ import re
 import time
 from dataclasses import dataclass
 
+from app import shared
 from app.agent import improvement
 
 log = logging.getLogger("agent.llm")
@@ -37,8 +38,9 @@ class Request:
 # A fixed label on every call, sent at the top of the system prompt and
 # returned at the top of every answer, so Coolhand can match the agent's
 # calls by content. It never changes per call, so the prompt cache stays
-# valid; the call type is already in Coolhand's template label.
-METADATA = {"company": "DemoCare", "category": "QA", "agent": improvement.WORKLOAD["name"]}
+# valid; the call type is already in Coolhand's template label. The values are
+# in shared/agent/agent.json.
+METADATA = shared.AGENT["request_metadata"]
 METADATA_BLOCK = ("<request_metadata>\n"
                   + "".join(f"  <{k}>{v}</{k}>\n" for k, v in METADATA.items())
                   + "</request_metadata>\n"

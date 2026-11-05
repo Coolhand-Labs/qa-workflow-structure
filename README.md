@@ -14,6 +14,7 @@ You need:
 - `make`, `git` and `python3` (for `make open`, the tests, drills and metrics)
 - ports 8080 (Jira), 8090 (listener) and 8025 (mail) free, or other ports set in `.env`
 - an Anthropic API key, or `LLM_MODE=stub` in `.env` for free placeholder plans
+- nothing else for the Java runtime: it builds inside Docker (Maven and Amazon Corretto 25)
 
 ```sh
 git clone <this repository> && cd qa-workflow-structure
@@ -39,6 +40,7 @@ Other commands:
 | Command | What it does |
 | --- | --- |
 | `make demo` | Start everything and configure Jira. Safe to run again. |
+| `make runtime RUNTIME=java` | Switch the listener copies to the Java runtime (or `RUNTIME=python`). Jira, tickets and plans stay; see [Two runtimes](#two-runtimes-python-and-java). `make runtime` alone shows the current one. |
 | `make open` | Open the Jira board in your browser and print the logins |
 | `make agent-logs` | Follow the listener copies and agent runs: claims, skipped duplicates, model calls with token counts, posted plans |
 | `make story FILE=stories/01-cancel-visit.md` | Create a story in Backlog from a file (or write one in the Jira UI) |
@@ -46,7 +48,7 @@ Other commands:
 | `make restart-jira` | Restart Jira. This also renews the 3-hour license (see below). |
 | `make down` | Stop everything and keep the data |
 | `make reset` | Stop everything and delete all data, back to a fresh first start |
-| `make test` | Unit tests, plus claim and poller tests against the coordination database (20 concurrent claimers, exactly one winner). Free; no Jira needed. |
+| `make test` | Both runtimes' tests: unit tests, the parity cases that keep them identical, and claim and poller tests against the coordination database (20 concurrent claimers, exactly one winner), plus `coolhand-java`'s tests. Free; no Jira needed. `make test-python` and `make test-java` run one side. |
 | `make smoke-stack` | Check the running stack: both listener copies, the database schema, rejection of unsigned webhooks, and real Jira deliveries spread across both copies. Needs `python3` on the host. |
 | `make smoke-happy` | End to end: creates a story, uses Start Test Planning, waits for plan version 1 in In Review, checks it, then uses Pass Review. Uses whatever model the listener runs (about 15 cents on Sonnet; free with `LLM_MODE=stub` in `.env` and `make demo` again). |
 | `make smoke-revise` | End to end: plan version 1, then Fail Review with comments (expects version 2 answering each comment), Fail Review with none (expects a question and no new version), then Pass Review. |
@@ -133,18 +135,21 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 
 ### The code
 
+Paths are for the Python runtime (`app/`); the Java runtime has a class of the same name for each in [`app-java/`](app-java/) (for example `app/listener/poller.py` and `app-java/.../listener/Poller.java`).
+
 | What | Where |
 | --- | --- |
 | Webhook endpoint: verifies the signature, re-reads the ticket from Jira, and decides what to do | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py), [`app/listener/dispatch.py`](app/listener/dispatch.py) |
 | The claim: one conditional SQL statement, so only one run per ticket on any number of listener copies | [`app/coord.py`](app/coord.py) |
 | The poller: every 60 seconds one copy (an advisory lock decides which) restarts tickets left unclaimed for 15 minutes or held by an expired claim, and emails TechOps | [`app/listener/poller.py`](app/listener/poller.py) |
-| Claims, failed attempts and plan versions in the coordination database | [`app/coord.py`](app/coord.py), [`app/db/migrations/`](app/db/migrations/) |
+| Claims, failed attempts and plan versions in the coordination database | [`app/coord.py`](app/coord.py), [`shared/db/migrations/`](shared/db/migrations/) |
 | One agent run: generate or revise, check the claim is still held, attach, comment, set fields, Submit for Review or Resubmit for Review | [`app/agent/run.py`](app/agent/run.py) |
 | Which Jira comments count as review feedback (the latest In Review window, not written by the agent) | [`app/agent/feedback.py`](app/agent/feedback.py) |
 | Generating, revising and self-checking the plan: dependency-ordered generation, revision from review comments, structural checks, critic, bounded fix rounds | [`app/agent/generate.py`](app/agent/generate.py), [`app/agent/plan.py`](app/agent/plan.py) |
 | The model call (Claude Sonnet 5.5, or a stub for tests) | [`app/agent/llm.py`](app/agent/llm.py) |
 | Every Jira read and write | [`app/jira_client/`](app/jira_client/) |
-| Coordination database schema: claims, runs, failed attempts, plan versions | [`app/db/migrations/`](app/db/migrations/) |
+| Coordination database schema: claims, runs, failed attempts, plan versions | [`shared/db/migrations/`](shared/db/migrations/) |
+| System prompts, output schemas, the `request_metadata` label and the Coolhand workload, read by both runtimes | [`shared/agent/`](shared/agent/) |
 | Load balancer in front of the two listener copies | [`deploy/load-balancer/nginx.conf`](deploy/load-balancer/nginx.conf) |
 
 ### The containers
@@ -152,7 +157,7 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 | Container | Purpose |
 | --- | --- |
 | `jira`, `jira-db` | Jira Software Data Center and its own Postgres |
-| `listener-app` (×2) | Two copies of the listener. Every coordination decision goes through `coord-db`, so they never double-run work. |
+| `listener-app` (×2) | Two copies of the listener, in the runtime `APP_RUNTIME` picks. Every coordination decision goes through `coord-db`, so they never double-run work. |
 | `listener` | nginx load balancer; Jira's webhook points at `http://listener:8000` |
 | `coord-db` | Postgres for claims, runs, failed attempts and plan versions, separate from Jira's database |
 | `mail` | Mailpit, catching the ops and TechOps emails |
@@ -173,6 +178,17 @@ Ready for Development ◀──Pass Review── In Review ◀──Resubmit for
 
 People use Start Test Planning, Pass Review and Fail Review. Only members of the **Reviewers** project role (`reviewer` and `admin`) can use Pass Review and Fail Review, and Fail Review asks for a comment saying what to change. The listener and agent make the other three moves.
 
+## Two runtimes: Python and Java
+
+The listener, poller and agent exist in two feature-identical versions, and `APP_RUNTIME` in `.env` picks one:
+
+- `python` (the default): [`app/`](app/), FastAPI, psycopg, the Anthropic and Coolhand Python SDKs.
+- `java`: [`app-java/`](app-java/), Java 25 (the current long-term support release) on Amazon Corretto 25, the free, TCK-certified OpenJDK build with no Oracle license terms; the official Anthropic Java SDK and [`coolhand-java/`](coolhand-java/), Coolhand's Java SDK, modelled on their Node SDK and kept as a standalone module for [Coolhand-Labs/coolhand-java](https://github.com/Coolhand-Labs/coolhand-java).
+
+Switch a running demo with `make runtime RUNTIME=java` (or `python`): it rebuilds the listener image if needed and replaces both copies, while Jira, the database, every ticket, claim and plan version stay as they are. Or set `APP_RUNTIME` in `.env` before `make demo`. `/health` and the `listener started` log line say which runtime answered.
+
+Both read the same [`generator/`](generator/) material, prompts, schemas and label ([`shared/agent/`](shared/agent/)) and database migrations ([`shared/db/migrations/`](shared/db/migrations/)), so there is one copy of everything the agent knows. [`tests/parity/cases.json`](tests/parity/cases.json) records what the Python runtime sends Claude, Jira and Coolhand for a set of inputs (including full stub-model runs), and `make test` checks both runtimes against it. The smoke tests, drills and `make metrics` work against either runtime. Only the parts that set up Jira (bootstrap, story loading) and the load balancer exist once.
+
 ## The agent and the Claude API
 
 - **Model:** Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort, set by `AGENT_MODEL` and `AGENT_EFFORT` in `.env`.
@@ -185,8 +201,8 @@ People use Start Test Planning, Pass Review and Fail Review. Only members of the
 
 [Coolhand Labs](https://coolhandlabs.com) watches the agent and proposes improvements to [`generator/`](generator/) as pull requests. It's on when `COOLHAND_API_KEY` is set in `.env`, and off otherwise.
 
-- **Traces:** every Claude call the agent makes is recorded, labelled by call type (generate, revise, fix, critic). Coolhand's SDK is imported once at startup in [`app/listener/main.py`](app/listener/main.py) and hooks the HTTP client the Anthropic SDK uses. The API key header is masked, and nothing else (Jira, Postgres, email) is captured.
-- **Review feedback:** Pass Review is sent as a "like" on the call that wrote that plan version. Fail Review is sent as a "dislike", with the review comments as the explanation. See [`app/agent/improvement.py`](app/agent/improvement.py).
+- **Traces:** every Claude call the agent makes is recorded, labelled by call type (generate, revise, fix, critic). In the Python runtime, Coolhand's SDK is imported once at startup in [`app/listener/main.py`](app/listener/main.py) and hooks the HTTP client the Anthropic SDK uses. In the Java runtime, [`ClaudeLlm.java`](app-java/src/main/java/com/example/qademo/agent/ClaudeLlm.java) builds its Anthropic client through [`coolhand-java`](coolhand-java/), which wraps the SDK's HTTP client the same way. The API key header is masked, and nothing else (Jira, Postgres, email) is captured.
+- **Review feedback:** Pass Review is sent as a "like" on the call that wrote that plan version. Fail Review is sent as a "dislike", with the review comments as the explanation. See [`app/agent/improvement.py`](app/agent/improvement.py) and [`Improvement.java`](app-java/src/main/java/com/example/qademo/agent/Improvement.java).
 - **Pull requests:** Coolhand needs access to this repository on GitHub. An admin connects it in Coolhand, after pushing it to GitHub.
 
 All content sent is fictional demo data (see the no-PHI/PII rule in [`CLAUDE.md`](CLAUDE.md)).

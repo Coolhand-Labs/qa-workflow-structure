@@ -1,18 +1,31 @@
-.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics test
+.PHONY: demo runtime open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics test test-python test-java parity-cases
 
 COMPOSE := docker compose
+# The listener and agent implementation: python (app/) or java (app-java/). Set
+# APP_RUNTIME in .env, or switch a running demo with make runtime RUNTIME=java.
+APP_RUNTIME := $(or $(shell grep -s '^APP_RUNTIME=' .env | cut -d= -f2-),python)
 
 ## demo: start everything and configure Jira (safe to run again)
 demo: .env
 	@grep -q '^ANTHROPIC_API_KEY=.\+' .env || grep -q '^LLM_MODE=stub' .env || \
 		{ echo "Set ANTHROPIC_API_KEY in .env first (or LLM_MODE=stub to run without the Claude API)."; exit 1; }
+	@case "$(APP_RUNTIME)" in python|java) ;; *) echo "APP_RUNTIME must be python or java, not '$(APP_RUNTIME)'."; exit 1;; esac
 	@mkdir -p .state
 	# The listener starts first: Jira doesn't retry webhooks it can't deliver.
 	$(COMPOSE) up -d --build --wait coord-db listener-app listener mail
 	$(COMPOSE) up -d jira-db jira
 	$(COMPOSE) run --rm bootstrap
 	@echo ""
-	@echo "Listener health: http://localhost:$${LISTENER_PORT:-8090}/health   Mail: http://localhost:$${MAIL_UI_PORT:-8025}"
+	@echo "Listener health: http://localhost:$${LISTENER_PORT:-8090}/health   Mail: http://localhost:$${MAIL_UI_PORT:-8025}   Runtime: $(APP_RUNTIME)"
+
+## runtime: show the listener runtime, or switch it: make runtime RUNTIME=java (or python). Jira, tickets and plans stay.
+runtime:
+	@if [ -z "$(RUNTIME)" ]; then echo "Runtime: $(APP_RUNTIME) (switch with make runtime RUNTIME=python|java)"; exit 0; fi; \
+	case "$(RUNTIME)" in python|java) ;; *) echo "RUNTIME must be python or java"; exit 1;; esac; \
+	if grep -q '^APP_RUNTIME=' .env; then sed -i.bak 's/^APP_RUNTIME=.*/APP_RUNTIME=$(RUNTIME)/' .env && rm -f .env.bak; \
+	else printf '\nAPP_RUNTIME=$(RUNTIME)\n' >> .env; fi; \
+	echo "Switching the listener copies to $(RUNTIME)..."; \
+	$(COMPOSE) up -d --build --wait listener-app && echo "Runtime: $(RUNTIME)"
 
 ## bootstrap: re-run Jira configuration only
 bootstrap:
@@ -56,13 +69,28 @@ logs:
 agent-logs:
 	$(COMPOSE) logs -f listener-app | grep --line-buffered -v '/health'
 
-## test: unit tests, plus claim tests against the coordination database (no Jira needed)
-test:
-	$(COMPOSE) build listener-app
+## test: both runtimes' unit tests, the parity cases, and claim tests against the coordination database (no Jira needed)
+test: test-python test-java
+
+## test-python: the Python runtime's tests (app/)
+test-python:
+	APP_RUNTIME=python $(COMPOSE) build listener-app
 	$(COMPOSE) up -d --wait coord-db
-	$(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
+	APP_RUNTIME=python $(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
 		-v ./stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint sh listener-app \
 		-c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"
+
+## test-java: coolhand-java's tests, then the Java runtime's (app-java/), including the parity cases
+test-java:
+	$(COMPOSE) up -d --wait coord-db
+	$(COMPOSE) run --rm -T java-build sh -c \
+		"mvn -B -q -f coolhand-java/pom.xml install && mvn -B -q -f app-java/pom.xml verify && echo 'coolhand-java and app-java: all tests passed'"
+
+## parity-cases: rebuild tests/parity/cases.json from the Python runtime after an intended behaviour change
+parity-cases:
+	APP_RUNTIME=python $(COMPOSE) build listener-app
+	APP_RUNTIME=python $(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
+		-v ./stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint python listener-app tests/parity/build_cases.py
 
 ## smoke-stack: check the running stack: listener copies, schema, signed webhooks through the load balancer
 smoke-stack:

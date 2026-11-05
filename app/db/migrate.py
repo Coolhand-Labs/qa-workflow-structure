@@ -9,7 +9,7 @@ import pathlib
 
 import psycopg
 
-MIGRATIONS = pathlib.Path(__file__).parent / "migrations"
+MIGRATIONS = pathlib.Path(__file__).resolve().parents[2] / "shared" / "db" / "migrations"   # shared with app-java/
 MIGRATION_LOCK = 7_100_001  # arbitrary, fixed advisory lock key
 
 log = logging.getLogger(__name__)

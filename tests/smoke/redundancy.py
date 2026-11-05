@@ -27,7 +27,9 @@ sys.path.insert(0, str(REPO / "tests" / "smoke"))
 from happy_path import check, failures, sql  # noqa: E402
 from jira_smoke import Client, env_value  # noqa: E402
 
-# Runs inside a listener copy: sends the same signed body N times at once to that copy.
+# Runs in a throwaway container on the demo's network, so it works whichever
+# runtime the listener copies run: sends the same signed body N times at once
+# straight to one copy (argv: N, the copy's container name).
 REPLAY = r'''
 import hashlib, hmac, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -35,7 +37,7 @@ body = sys.stdin.buffer.read()
 secret = open("/state/webhook_secret").read().strip().encode()
 signature = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
 def send(_):
-    req = urllib.request.Request("http://localhost:8000/jira/webhook", data=body, method="POST",
+    req = urllib.request.Request(f"http://{sys.argv[2]}:8000/jira/webhook", data=body, method="POST",
                                  headers={"Content-Type": "application/json", "X-Hub-Signature": signature})
     return urllib.request.urlopen(req, timeout=30).status
 with ThreadPoolExecutor(int(sys.argv[1])) as pool:
@@ -48,7 +50,7 @@ def docker(*args, **kwargs):
 
 
 def hostname(container):
-    return docker("exec", container, "hostname").stdout.strip()
+    return docker("inspect", "-f", "{{.Config.Hostname}}", container).stdout.strip()
 
 
 def healthy(container):
@@ -91,7 +93,8 @@ def main():
     })
     check(reviewer.call("POST", f"/rest/api/2/issue/{key}/transitions", {"transition": {"id": "11"}})[0] == 204,
           f"reviewer: Start Test Planning on {key}")
-    replays = [subprocess.Popen(["docker", "exec", "-i", c, "python", "-c", REPLAY, "5"], cwd=REPO,
+    replays = [subprocess.Popen(["docker", "run", "--rm", "-i", "--network", "qa-demo_default", "-v", f"{REPO / '.state'}:/state:ro",
+                                 "python:3.12-slim", "python", "-c", REPLAY, "5", c], cwd=REPO,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for c in COPIES]
     answers = [p.communicate(body)[0].strip() for p in replays]
     check(answers == ["[204, 204, 204, 204, 204]"] * 2, f"10 duplicate deliveries accepted, 5 per copy {answers}")

@@ -54,10 +54,14 @@ services:
       retries: 20
 
   # Two copies of the listener and poller, to show they never double-run work.
+  # APP_RUNTIME in .env picks the implementation: python (app/) or java
+  # (app-java/). Both are feature-identical and share generator/, shared/ and
+  # this database, so switching keeps every ticket, claim and plan version.
   listener-app:
+    image: qa-demo-listener-app:${APP_RUNTIME:-python}
     build:
       context: .
-      dockerfile: app/Dockerfile
+      dockerfile: deploy/runtimes/${APP_RUNTIME:-python}.Dockerfile
     deploy:
       replicas: 2   # deploy/load-balancer/nginx.conf lists each copy by name; keep the two in step
     depends_on:
@@ -69,6 +73,7 @@ services:
       STATE_DIR: /state
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       COOLHAND_API_KEY: ${COOLHAND_API_KEY:-}
+      COOLHAND_SILENT: ${COOLHAND_SILENT:-true}  # false: the Coolhand SDK logs each submission (both runtimes)
       LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
       AGENT_MODEL: ${AGENT_MODEL:-claude-sonnet-5-5}
       AGENT_EFFORT: ${AGENT_EFFORT:-high}
@@ -85,10 +90,7 @@ services:
     volumes:
       - ./.state:/state:ro
       - ./generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
-      interval: 5s
-      retries: 20
+    # Each runtime's Dockerfile has its own HEALTHCHECK (every 5s, 20 retries).
 
   # Load balancer. Jira's webhook points at http://listener:8000.
   listener:
@@ -129,7 +131,19 @@ services:
       - ./.state:/repo/.state
     command: ["python", "-u", "/repo/jira/bootstrap/bootstrap.py"]
 
+  # Builds and tests coolhand-java and the Java runtime (`make test-java`).
+  java-build:
+    image: maven:3.9-amazoncorretto-25
+    profiles: ["tools"]
+    working_dir: /repo
+    environment:
+      COORD_DB_URL: postgresql://coord:${COORD_DB_PASSWORD:-coord-db-demo}@coord-db:5432/coord
+    volumes:
+      - .:/repo
+      - maven-cache:/root/.m2
+
 volumes:
+  maven-cache:
   jira-db-data:
   jira-data:
   coord-db-data:

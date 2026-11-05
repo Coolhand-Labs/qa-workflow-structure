@@ -109,11 +109,11 @@ Coolhand Labs ([coolhandlabs.com](https://coolhandlabs.com)) is a third-party pl
 
 **What we send it.** Coolhand learns from data we push to it, not by reading Jira itself:
 
-- **LLM traces.** Every Claude call (generate, revise, fix, critic) is captured by Coolhand's Python SDK (`coolhand`, pinned to 0.10.0, the first release that hooks `httpx2`, which the Anthropic SDK uses). It is imported once when the listener starts and records calls from the HTTP layer, with no changes at the call sites. Each call is labelled with a workload (`qa-test-plan-agent`) and a template per call type (`qa-test-plan-agent/generate`, `/revise`, `/fix`, `/critic`), so Coolhand can tell the agent's steps apart. Coolhand matches calls by their content, so every call also carries the same fixed XML label at the top of its system prompt (`<request_metadata>` with company `DemoCare`, category `QA` and agent `QA test plan agent`), with an instruction that it is for logging only. Every output schema starts with a matching `request_metadata` field whose values are fixed by the schema, so each answer returns the label too; the agent drops it before using the answer. The label is the same on every call, so it doesn't break the prompt cache (`app/agent/llm.py`). The Anthropic API key header is masked before anything is sent, and only Claude API traffic is captured: Jira, Postgres and email don't go through that HTTP client.
+- **LLM traces.** Every Claude call (generate, revise, fix, critic) is captured by Coolhand's Python SDK (`coolhand`, pinned to 0.10.0, the first release that hooks `httpx2`, which the Anthropic SDK uses). It is imported once when the listener starts and records calls from the HTTP layer, with no changes at the call sites. Each call is labelled with a workload (`qa-test-plan-agent`) and a template per call type (`qa-test-plan-agent/generate`, `/revise`, `/fix`, `/critic`), so Coolhand can tell the agent's steps apart. Coolhand matches calls by their content, so every call also carries the same fixed XML label at the top of its system prompt (`<request_metadata>` with company `DemoCare`, category `QA` and agent `QA test plan agent`), with an instruction that it is for logging only. Every output schema starts with a matching `request_metadata` field whose values are fixed by the schema, so each answer returns the label too; the agent drops it before using the answer. The label is the same on every call, so it doesn't break the prompt cache (`app/agent/llm.py`, `app-java/.../agent/Llm.java`; the values are in `shared/agent/agent.json`). The Anthropic API key header is masked before anything is sent, and only Claude API traffic is captured: Jira, Postgres and email don't go through that HTTP client. The Java runtime records the same calls through `coolhand-java` (see Runtimes), which wraps the Anthropic Java SDK's HTTP client.
 - **Human feedback.** On Fail Review, the review comments of that round (see Feedback source for which ones count) are sent as a "dislike" with the comments as the explanation. They are matched to the Claude call that last changed the reviewed plan version's sections, through its Anthropic request ID, stored in `plan_versions.coolhand_trace_id`.
 - **Outcome signals.** Pass Review is sent the same way as a "like", which gives pass/fail rates across tickets and versions.
 
-Feedback is sent by the listener in the background when the webhook arrives, so a slow or unavailable Coolhand never holds up the review flow, and errors are logged rather than raised. Without `COOLHAND_API_KEY` in `.env`, nothing is loaded or sent. Code: `app/listener/main.py` (the import), `app/agent/improvement.py` (labels and feedback), `app/listener/dispatch.py` (reporting each review).
+Feedback is sent by the listener in the background when the webhook arrives, so a slow or unavailable Coolhand never holds up the review flow, and errors are logged rather than raised. Without `COOLHAND_API_KEY` in `.env`, nothing is loaded or sent. Code: `app/listener/main.py` (the import), `app/agent/improvement.py` (labels and feedback), `app/listener/dispatch.py` (reporting each review); in the Java runtime, `ClaudeLlm.java` (the wrapped client), `Improvement.java` and `Dispatch.java`.
 
 From these it spots recurring patterns, not one-offs, in what reviewers flag and what fails. It then proposes changes to the generator's source material as pull requests. The PR is the human gate: nothing touches the generator until a developer merges it, and every change can be reviewed and reverted.
 
@@ -125,6 +125,9 @@ From these it spots recurring patterns, not one-offs, in what reviewers flag and
 - **Feedback matching unconfirmed.** In the first real run (QA-16, Oct 21, 2026) all three reviews were accepted, but the response's `llm_request_log_id` was empty, so the link to the traced call couldn't be confirmed from here; reading logs back needs a non-public key. Check in the Coolhand dashboard that feedback appears on the right calls. If it doesn't, add `original_output` (the call's raw text) as a second matching field.
 - **Pull requests.** Coolhand needs access to the GitHub repository to open PRs against `generator/`. The demo's repository is `Coolhand-Labs/qa-workflow-structure` (private); the commits are pushed to it (Oct 22, 2026) and we have write access. What remains is for an admin of that repository to connect it in Coolhand.
 - Plan tier. Free allows 5 suggestions/week and charges $2 per PR, which is likely enough for a demo.
+- **Java runtime's traces unconfirmed.** The first real Java run (QA-15, Nov 5, 2026) made both Claude calls through `coolhand-java`, and Coolhand accepted the Pass Review feedback (again with an empty `llm_request_log_id`). Whether Coolhand accepted the two call logs (collector `coolhand-java-0.1.0-global-monitoring`) can't be read back with our key. Check the dashboard, or set `COOLHAND_SILENT=false` in `.env` and watch `make agent-logs` on the next run.
+- **Python runtime doesn't send Claude's answers.** Per the `coolhand` 0.10.0 source, a call streamed through the *synchronous* httpx client (what `app/agent/llm.py` does) is logged with the response body `"[streaming]"`; only async streams are captured in full. So for the Python runtime Coolhand sees each request but not the answer (or the returned `request_metadata` label), while `coolhand-java` tees the stream and sends it all. Options: switch `ClaudeLLM` to the async client, or ask Coolhand to capture sync streams.
+- **Publishing coolhand-java.** It is contributed to [Coolhand-Labs/coolhand-java](https://github.com/Coolhand-Labs/coolhand-java); publishing to Maven Central needs Coolhand's own Sonatype namespace and signing keys (steps in its README). Until then `app-java` builds it from `coolhand-java/` in the image.
 
 ## Test plan template
 
@@ -263,7 +266,20 @@ The agent is not a persistent process that watches Jira. It is a function that r
 - **One Jira boundary, two implementations** — all Jira reads and writes go through a single interface in `app/jira_client/`: read a ticket, its comments and status history; add a comment or attachment; set a field; run a transition; parse and verify an incoming webhook. Nothing else in the system knows which Jira it is talking to. The first build implements Jira Data Center (the self-contained demo). A Jira Cloud implementation can be added later without touching the listener, claims, poller or agent (see Jira Cloud below).
 - **Coolhand Labs** — an external service, not a component we run. The agent run sends traces to it through the SDK. When a review passes or fails, the listener reports the comments and outcome for that plan version. Coolhand does its analysis on its own schedule and opens PRs against the `generator/` directory.
 
-**Implementation language.** Everything is written in Python: the listener service, the poller and the stateless agent runs. Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
+### Runtimes
+
+The listener, poller and agent exist twice, as two feature-identical runtimes, and `APP_RUNTIME` in `.env` picks which one runs (`python` by default, or `java`). Jira setup, bootstrap, the load balancer, the smoke tests, drills and metrics are runtime-neutral and exist once, in Python.
+
+- **Python** (`app/`): FastAPI and uvicorn, psycopg, the Anthropic Python SDK and Coolhand's Python SDK (`coolhand` 0.10.0). Image: `deploy/runtimes/python.Dockerfile`.
+- **Java** (`app-java/`): Java 25, the current long-term support release, on Amazon Corretto 25. Corretto is Amazon's free, TCK-certified OpenJDK build (GPLv2 with the Classpath Exception, no Oracle license terms), with long-term updates, and is the most used JDK in production in New Relic's State of the Java Ecosystem survey (about 31%, ahead of Oracle's own builds). The JDK's own HTTP server and HTTP client, JDBC with the PostgreSQL driver, Jakarta Mail (Eclipse Angus), the official Anthropic Java SDK, and Coolhand's Java SDK (`coolhand-java/`, below). Built with Maven in a multi-stage image: `deploy/runtimes/java.Dockerfile`.
+
+**What they share, so they can't drift apart.** Both read the same files at run time: the generator source material (`generator/`), the system prompts, output schemas, `request_metadata` label, Coolhand workload and critic severities (`shared/agent/`), and the coordination database migrations (`shared/db/migrations/`). Both use the same database, tables and advisory-lock keys, the same Jira custom fields, webhook and service account, the same log line shape (`{"level", "logger", "msg", ...}`), and report their runtime in `/health`. Because claims and plan versions live in Postgres, switching runtimes keeps every ticket, claim and plan version, and copies of different runtimes would still never double-run a ticket.
+
+**How "feature-identical" is checked.** `tests/parity/cases.json` holds inputs and the Python runtime's outputs for the agent's logic: every request sent to the model in full stub-model runs (generate, fix rounds hitting the cap and the time budget, policy conflicts, revise mode with history), the label and schemas, plan assembly and parsing, structural checks, acceptance criteria parsing, review rounds, Jira comments, the poller's JQL and alert email, webhook parsing and signatures, and the feedback sent to Coolhand. `tests/unit/test_parity.py` checks the Python runtime against it and `app-java`'s `ParityTest` checks the Java runtime, both in `make test`. Python string rules that matter for byte-identical output (whitespace, `splitlines`, `repr`, universal newlines, path sort order, regex semantics) are reproduced in Java (`Py.java`). After an intended behaviour change, `make parity-cases` rebuilds the file from Python and the Java runtime must then match. The claim tests run against both (`tests/integration/test_claims.py`, `CoordTest.java`).
+
+**Switching.** `make runtime RUNTIME=java` (or `python`) rewrites `APP_RUNTIME` in `.env`, builds that runtime's image if needed and replaces both listener copies; Jira, the database and the load balancer keep running. Each runtime has its own image tag (`qa-demo-listener-app:python`, `:java`).
+
+**Coolhand's Java SDK.** Coolhand publishes SDKs for Python, Node and Ruby but not Java, so we write one: `coolhand-java/`, modelled on `coolhand-node` (their most complete SDK, Apache-2.0), with the same wire protocol, services and declared-context rules. It is kept standalone (`com.coolhandlabs:coolhand-java`, Java 17 baseline so customers on older LTS releases can use it, no dependency on the demo) as the contents of [Coolhand-Labs/coolhand-java](https://github.com/Coolhand-Labs/coolhand-java), where we contribute it. Java can't patch HTTP clients globally the way the Node and Python SDKs do, so it provides integrations instead: a wrapper for the Anthropic Java SDK's HTTP client, an OkHttp interceptor and a `java.net.http` wrapper. `app-java` builds its Claude client through the Anthropic integration, so calls are recorded with no changes at the call sites, as in Python. Its README lists what doesn't apply from Node.
 
 **Model.** The agent uses Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort for every call (generate, revise, fix and critic). It is cheaper and faster than Opus, which matters because every story costs at least a generate call and a critic call. `AGENT_MODEL` in `.env` switches it, for example to `claude-opus-5-5` for comparison.
 
@@ -408,7 +424,7 @@ The README explains this layout and points straight to where the Jira triggers a
 
 ```
 README.md                  how to run the demo; where triggers and agent code live
-Makefile                   make demo / story / down / reset / drill-*
+Makefile                   make demo / runtime / story / down / reset / test / drill-*
 docker-compose.yml
 .env.example               ANTHROPIC_API_KEY (required), COOLHAND_API_KEY (optional)
 
@@ -430,19 +446,34 @@ generator/                 the generator's source material: what Coolhand PRs ch
     system-knowledge.md    the fictional telemedicine product: subsystems, roles, quirks
     lessons.md             rules learned from recurring review feedback
 
-app/                       Python services
+shared/                    what both runtimes read (see Runtimes)
+  agent/                   system prompts, output schemas, request_metadata label, Coolhand workload, critic severities
+  db/migrations/           coordination database schema
+
+app/                       Python runtime (APP_RUNTIME=python)
   listener/                webhook endpoint, poller, claims
   agent/                   generate, revise, self-check loop, critic; improvement.py reports to Coolhand
   jira_client/             the single Jira interface; Data Center implementation (Cloud later)
-  db/                      coordination database schema and migrations
+  db/                      applies the migrations in shared/db/
+
+app-java/                  Java runtime (APP_RUNTIME=java), feature-identical to app/; Maven, Java 25
+  src/main/java/com/example/qademo/
+    listener/              webhook endpoint, poller, dispatch
+    agent/                 generate, revise, self-check loop, critic, Claude client; Improvement.java reports to Coolhand
+    jira/                  the single Jira interface; Data Center implementation
+    db/                    applies the migrations in shared/db/
+  src/test/java/           ParityTest (tests/parity/cases.json), CoordTest (claims against Postgres)
+
+coolhand-java/             Coolhand's Java SDK, modelled on coolhand-node; standalone, contributed to Coolhand-Labs/coolhand-java
 
 deploy/
   load-balancer/           nginx config for the listener copies
+  runtimes/                python.Dockerfile and java.Dockerfile for the listener copies
 
 stories/                   example stories for `make story`
 drills/                    scripted failure drills (make drills)
 scripts/                   metrics.py: the success criteria from Jira history and the coordination database
-tests/
+tests/                     unit, integration and smoke tests; parity/ is the contract between the runtimes
 ```
 
 **The README must cover:**
@@ -450,7 +481,8 @@ tests/
 - prerequisites, and the one command to run
 - what to click: open the sample story, use Start Test Planning, watch it move through Generating to In Review, then use Pass Review or Fail Review
 - where the Jira triggers are defined (`jira/workflow/`, `jira/webhooks/`) and where they are handled in code (`app/listener/`)
-- where the generating agent lives (`app/agent/`) and the templates it fills (`generator/templates/`)
+- where the generating agent lives (`app/agent/`, and `app-java/` for the Java runtime) and the templates it fills (`generator/templates/`)
+- how to switch between the Python and Java runtimes
 - how to write and submit a new story
 - how to connect Coolhand, which is optional
 - the 3-hour license limit and how to restart
@@ -520,7 +552,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **Required comment on Fail Review.** Fail Review now has a comment screen, but the comment is optional. Whether Jira Data Center can natively *require* it, or needs a Marketplace app, is still unchecked. The revise run's no-feedback fallback covers us either way.
 - **Coolhand.** See the open questions under Improvement layer.
 - **Switching model providers.** The agent should be able to move between frontier model providers (Anthropic, OpenAI, Google Gemini, xAI Grok and others) without losing the metadata Coolhand relies on. The label itself is portable: the `<request_metadata>` block is plain system-prompt text, and the pinned `request_metadata` answer field is standard JSON schema (string `enum`s, every property required, `additionalProperties: false`), which the other providers' structured output accepts, including OpenAI's strict mode. Our output schemas already follow those strict rules. A fixed label at the front also keeps the prefix stable for the other providers' automatic prompt caching. Still open:
-  - **Client per provider.** `app/agent/llm.py` only works with Anthropic (beta streaming, `output_config`, `cache_control`, `fallbacks`, adaptive thinking). Each provider needs its own client behind the same `complete(Request)` interface, reusing `METADATA_BLOCK` and `with_metadata()`, with the provider chosen by configuration.
+  - **Client per provider.** `app/agent/llm.py` and `app-java/.../agent/ClaudeLlm.java` only work with Anthropic (beta streaming, `output_config`, `cache_control`, `fallbacks`, adaptive thinking). Each provider needs its own client in each runtime behind the same `complete(Request)` interface, reusing the label and `with_metadata()` (both built from `shared/agent/agent.json`), with the provider chosen by configuration. In Java, `coolhand-java` would need a wrapper for that provider's SDK too.
   - **Trace capture.** Unchecked whether the Coolhand SDK (pinned to 0.10.0, which hooks the Anthropic SDK's `httpx2`) captures OpenAI, Gemini and xAI SDK traffic, and whether `coolhand.with_context` workload and template labels attach to those calls.
   - **Feedback matching.** Feedback is matched on the Anthropic request ID stored in `plan_versions.coolhand_trace_id`. Confirm which ID each provider exposes and whether Coolhand's `create_feedback` matches on it.
   - **Label behaviour.** Confirm each provider's models return the pinned label and leave the answer unaffected by it. Gemini may reorder answer keys unless an explicit property order is set; the agent doesn't care, but check whether Coolhand expects the label first. Drills use the stub model, so this needs a real call per provider.

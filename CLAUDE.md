@@ -2,7 +2,7 @@
 
 ## Current phase: built; follow-ups only
 
-All nine build stages in `qa_workflow_plan.md` are done (Oct 21, 2026), with a fresh-clone dry run passing. Remaining work is in the plan's "Open questions" (Coolhand feedback matching and repository access, among others). When a change reveals that the plan is wrong or incomplete, update the plan in the same change rather than letting code and plan drift apart. Before committing, run `make test`; for anything touching runs, claims or the poller, also `make drills` (free, stub model).
+All nine build stages in `qa_workflow_plan.md` are done (Oct 21, 2026), with a fresh-clone dry run passing. Remaining work is in the plan's "Open questions" (Coolhand feedback matching and repository access, among others). When a change reveals that the plan is wrong or incomplete, update the plan in the same change rather than letting code and plan drift apart. Before committing, run `make test` (both runtimes and the parity cases); for anything touching runs, claims or the poller, also `make drills` (free, stub model), under each runtime the change touches (`make runtime RUNTIME=java`).
 
 ## What this project is
 
@@ -12,10 +12,12 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 - **Writes plans only.** The system never executes test plans.
 - **No PHI or PII**, ever, in stories, comments, actors or examples. All data is fictional and follows the fake-data conventions in the plan's "Demo content" section (`example.com` emails, 555-01xx phones, `TEST-` IDs). This binds the content we write; at runtime the system never polices what people enter (values they give, like a carrier or member ID, reach the plan unchanged).
-- **Dummy content only.** We write our own concise best-practice templates, compliance rules and examples. No client materials, skills library or existing agents; `generator/` and `app/agent/` are the sample agent areas.
-- **Claude never touches Jira directly.** Our Python code does all Jira I/O; Claude receives context and returns text.
+- **Dummy content only.** We write our own concise best-practice templates, compliance rules and examples. No client materials, skills library or existing agents; `generator/` and `app/agent/` (and its Java twin in `app-java/`) are the sample agent areas.
+- **Claude never touches Jira directly.** Our code (either runtime) does all Jira I/O; Claude receives context and returns text.
 - **One command to run.** A fresh clone plus `.env` keys and `make demo` must give a running Jira (Data Center in Docker, timebomb license) and the full system.
 - **Postgres is the coordination source of truth** (claims, failed attempts, plan versions). Jira custom fields are visibility mirrors only.
+- **Two feature-identical runtimes.** The listener, poller and agent exist in Python (`app/`) and Java (`app-java/`, Java 25 on Amazon Corretto), picked by `APP_RUNTIME`. A behaviour change lands in both in the same change. Prompts, schemas, the request label and migrations live once in `shared/`; the generator material in `generator/`. After an intended change, `make parity-cases` rebuilds `tests/parity/cases.json` from Python and Java must match it. Jira setup, the load balancer, smoke tests, drills and metrics exist once, in Python.
+- **`coolhand-java/` is Coolhand Labs' module.** Coolhand's Java SDK, modelled on coolhand-node, kept standalone (no imports from or mentions of the demo) as the contents of github.com/Coolhand-Labs/coolhand-java, where we contribute it.
 
 ## Vocabulary
 
@@ -28,7 +30,7 @@ A self-contained demo of using Jira to generate test plans automatically and rel
 
 ## Planned repository layout
 
-See "Repository layout" in `qa_workflow_plan.md`: `jira/` (triggers and Jira config), `generator/` (templates and source material), `app/` (Python listener and agent), `stories/`, `drills/`, `tests/`.
+See "Repository layout" in `qa_workflow_plan.md`: `jira/` (triggers and Jira config), `generator/` (templates and source material), `shared/` (what both runtimes read), `app/` (Python listener and agent), `app-java/` (the Java runtime), `coolhand-java/` (Coolhand's Java SDK), `stories/`, `drills/`, `tests/`.
 
 ## Writing style for the plan
 

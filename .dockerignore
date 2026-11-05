@@ -1,0 +1,6 @@
+# Build context is the repository root; nothing below is needed in an image.
+.git
+.state
+.baseline
+**/target
+**/__pycache__

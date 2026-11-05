@@ -56,7 +56,8 @@ context = Context(settings=settings, llm=llm_module.from_env(), executor=ThreadP
 @asynccontextmanager
 async def lifespan(app):
     applied = migrate(settings.coord_db_url)
-    log.info("listener started", extra={"fields": {"instance": settings.instance_id, "migrations": applied}})
+    log.info("listener started", extra={"fields": {"instance": settings.instance_id, "migrations": applied,
+                                                   "runtime": "python"}})
     sweeper = poller.start(context)
     yield
     sweeper.stop.set()
@@ -116,5 +117,6 @@ def health():
     except psycopg.Error as err:
         checks["database"] = f"error: {err.__class__.__name__}"
     checks["webhook_secret"] = "present" if (settings.state_dir / "webhook_secret").exists() else "missing (run bootstrap)"
+    checks["runtime"] = "python"   # app-java/ reports "java"
     healthy = checks["database"] == "ok"
     return JSONResponse(checks, status_code=200 if healthy else 503)
