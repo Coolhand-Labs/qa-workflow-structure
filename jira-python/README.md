@@ -139,7 +139,7 @@ To write your own, copy one of these files, then `make story FILE=stories/<your-
 | --- | --- |
 | Webhook endpoint: verifies the signature, re-reads the ticket from Jira, and decides what to do | [`app/listener/main.py`](app/listener/main.py), [`app/listener/webhook.py`](app/listener/webhook.py), [`app/listener/dispatch.py`](app/listener/dispatch.py) |
 | The claim: one conditional SQL statement, so only one run per ticket on any number of listener copies | [`app/coord.py`](app/coord.py) |
-| The poller: every 60 seconds one copy (an advisory lock decides which) restarts tickets left unclaimed for 15 minutes or held by an expired claim, and emails TechOps | [`app/listener/poller.py`](app/listener/poller.py) |
+| The poller: every 60 seconds one copy (an advisory lock decides which) restarts tickets left unclaimed for 5 minutes or held by an expired claim, and emails TechOps | [`app/listener/poller.py`](app/listener/poller.py) |
 | Claims, failed attempts and plan versions in the coordination database | [`app/coord.py`](app/coord.py), [`shared/db/migrations/`](../shared/db/migrations/) |
 | One agent run: generate or revise, check the claim is still held, attach, comment, set fields, Submit for Review or Resubmit for Review | [`app/agent/run.py`](app/agent/run.py) |
 | Which Jira comments count as review feedback (the latest In Review window, not written by the agent) | [`app/agent/feedback.py`](app/agent/feedback.py) |

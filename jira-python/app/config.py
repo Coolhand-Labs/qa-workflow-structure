@@ -38,8 +38,8 @@ class Settings:
 
 
 def load() -> Settings:
-    expiry = timedelta(seconds=float(os.environ.get("CLAIM_EXPIRY_SECONDS", 15 * 60)))
-    budget = float(os.environ.get("TIME_BUDGET_SECONDS", 10 * 60))
+    expiry = timedelta(seconds=float(os.environ.get("CLAIM_EXPIRY_SECONDS", 5 * 60)))
+    budget = float(os.environ.get("TIME_BUDGET_SECONDS", 4 * 60))
     if budget >= expiry.total_seconds():
         raise ValueError("TIME_BUDGET_SECONDS must be less than CLAIM_EXPIRY_SECONDS")
     return Settings(
@@ -52,7 +52,7 @@ def load() -> Settings:
         max_iterations=int(os.environ.get("MAX_ITERATIONS", 3)),
         failed_attempt_limit=int(os.environ.get("FAILED_ATTEMPT_LIMIT", 3)),
         poll_interval_s=float(os.environ.get("POLL_INTERVAL_SECONDS", 60)),
-        state_age=timedelta(seconds=float(os.environ.get("STATE_AGE_SECONDS", 15 * 60))),
+        state_age=timedelta(seconds=float(os.environ.get("STATE_AGE_SECONDS", 5 * 60))),
         smtp_host=os.environ.get("SMTP_HOST", "mail"),
         smtp_port=int(os.environ.get("SMTP_PORT", 1025)),
         ops_email=os.environ.get("OPS_EMAIL", "ops@example.com"),

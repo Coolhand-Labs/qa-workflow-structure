@@ -74,12 +74,12 @@ services:
       LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
       AGENT_MODEL: ${AGENT_MODEL:-claude-sonnet-5-5}
       AGENT_EFFORT: ${AGENT_EFFORT:-high}
-      CLAIM_EXPIRY_SECONDS: ${CLAIM_EXPIRY_SECONDS:-900}
-      TIME_BUDGET_SECONDS: ${TIME_BUDGET_SECONDS:-600}
+      CLAIM_EXPIRY_SECONDS: ${CLAIM_EXPIRY_SECONDS:-300}  # 5 minutes
+      TIME_BUDGET_SECONDS: ${TIME_BUDGET_SECONDS:-240}    # must stay under the claim expiry
       MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
       FAILED_ATTEMPT_LIMIT: ${FAILED_ATTEMPT_LIMIT:-3}
       POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
-      STATE_AGE_SECONDS: ${STATE_AGE_SECONDS:-900}
+      STATE_AGE_SECONDS: ${STATE_AGE_SECONDS:-300}
       OPS_EMAIL: ${OPS_EMAIL:-ops@example.com}
       TECHOPS_EMAIL: ${TECHOPS_EMAIL:-techops@example.com}
       SMTP_HOST: mail

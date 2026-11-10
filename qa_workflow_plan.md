@@ -234,7 +234,7 @@ If either pass finds gaps, the agent loops back and revises before posting. A cl
 The self-check loop is bounded so a run always finishes and never strands a ticket:
 
 - **Iteration cap.** At most 3 iterations per run (configurable): the initial draft plus up to 2 fix rounds. Each fix round changes only the sections the checks flagged, using the critic's findings as input, instead of regenerating the whole plan.
-- **Time budget.** The run doesn't start another iteration if doing so risks going past the claim expiry. The default budget is 10 minutes of the 15-minute expiry (configurable, and always less than the expiry). This keeps the self-check from turning a slow run into a late finisher.
+- **Time budget.** The run doesn't start another iteration if doing so risks going past the claim expiry. The default budget is 4 minutes of the 5-minute expiry (configurable, and always less than the expiry). Live Sonnet runs take about 90 to 110 seconds. This keeps the self-check from turning a slow run into a late finisher.
 - **When the cap or budget is hit with blockers remaining**, the agent posts its best draft anyway and moves the ticket to In Review:
   - An **Unresolved critic blockers** section at the top of the plan lists each remaining blocker and what the critic found.
   - A custom field (`critic_blockers_unresolved`, true/false) is set so these plans can be counted and filtered.
@@ -292,8 +292,8 @@ Belt and suspenders: webhooks give speed, polling guarantees no ticket is strand
 
 - **Webhooks (primary)** — a status change into Ready for Test Planning, Generating or Revising fires a webhook. If the ticket has no live claim, the listener claims it and starts work right away: from Ready for Test Planning it first runs Begin Generation, then a generate run; from Generating (for example, a ticket someone moved there by hand) it starts a generate run; from Revising it starts a revise run. Pass Review and Fail Review also fire webhooks so the listener can record outcomes. Jira may deliver the same webhook more than once, and with several servers behind a load balancer the copies can land on different servers. The claim (below) makes this harmless.
 - **Claim on start, release on stop** — before starting a run, a server claims the ticket in Postgres. When the run finishes, it releases the claim. A ticket with a live claim is skipped by every other server, so no duplicate work.
-- **Claim expiry** — configurable, 15 minutes by default. A claim that is older than the expiry and was never released is treated as abandoned: the previous run is assumed to have crashed or hung, and a new run may take over.
-- **Poller (safety net)** — runs on a slower schedule with two independent, configurable settings, each 15 minutes by default. State age: how long a ticket must sit unclaimed in Ready for Test Planning, Generating or Revising before the poller works it, using the same steps as the webhook path. Claim expiry: as above. Keeping these separate lets polling be the only mechanism in a deployment that can't or won't use webhooks, by lowering the state age.
+- **Claim expiry** — configurable, 5 minutes by default. A claim that is older than the expiry and was never released is treated as abandoned: the previous run is assumed to have crashed or hung, and a new run may take over.
+- **Poller (safety net)** — runs on a slower schedule with two independent, configurable settings, each 5 minutes by default (15 until Nov 10, 2026; shortened so recovery shows within a few minutes while people watch). State age: how long a ticket must sit unclaimed in Ready for Test Planning, Generating or Revising before the poller works it, using the same steps as the webhook path. Claim expiry: as above. Keeping these separate lets polling be the only mechanism in a deployment that can't or won't use webhooks, by lowering the state age.
 - **One poller at a time** — every server runs the poller schedule, but each poll first takes a Postgres advisory lock. A server that can't get the lock skips that cycle. This prevents duplicate sweeps and duplicate TechOps alerts.
 - **TechOps alert** — each poll that finds stuck tickets sends a monitoring email to a TechOps contact with the count of tickets found stuck because of agent slowness or failure, and why each was stuck (an expired claim, or no run started). A ticket over the failed-attempt cutoff is reported once per status window, not on every poll (the `cutoff_alerts` table).
 
@@ -601,7 +601,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 | Time from Start Test Planning or Fail Review to run start, via webhook | p95 under 10 seconds | Jira status history vs. `claims.claimed_at` |
 | Time to pickup with webhooks off (poller only) | Within state age plus one poll interval | Same |
 | Duplicate concurrent runs on one ticket | 0 | `claims` history |
-| Runs finishing within the time budget | p95 under 10 minutes | `claims` (claimed to released) |
+| Runs finishing within the time budget | p95 under 4 minutes | `claims` (claimed to released) |
 | Every failure drill (see Build stages) produces the documented behavior | All pass | `make drill-*` results |
 
 **Plan quality (tracked and reported, not pass/fail).** These show whether the plans are useful. With a small demo dataset they are directional, not statistically meaningful.

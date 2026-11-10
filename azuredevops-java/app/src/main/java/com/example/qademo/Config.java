@@ -42,8 +42,8 @@ public record Config(
     }
 
     public static Config load(Map<String, String> env) {
-        Duration expiry = seconds(env.getOrDefault("CLAIM_EXPIRY_SECONDS", "900"));
-        double budget = Double.parseDouble(env.getOrDefault("TIME_BUDGET_SECONDS", "600"));
+        Duration expiry = seconds(env.getOrDefault("CLAIM_EXPIRY_SECONDS", "300"));
+        double budget = Double.parseDouble(env.getOrDefault("TIME_BUDGET_SECONDS", "240"));
         if (budget * 1000 >= expiry.toMillis()) {
             throw new IllegalArgumentException("TIME_BUDGET_SECONDS must be less than CLAIM_EXPIRY_SECONDS");
         }
@@ -62,7 +62,7 @@ public record Config(
                 Integer.parseInt(env.getOrDefault("MAX_ITERATIONS", "3")),
                 Integer.parseInt(env.getOrDefault("FAILED_ATTEMPT_LIMIT", "3")),
                 Double.parseDouble(env.getOrDefault("POLL_INTERVAL_SECONDS", "60")),
-                seconds(env.getOrDefault("STATE_AGE_SECONDS", "900")),
+                seconds(env.getOrDefault("STATE_AGE_SECONDS", "300")),
                 env.getOrDefault("SMTP_HOST", "mail"),
                 Integer.parseInt(env.getOrDefault("SMTP_PORT", "1025")),
                 env.getOrDefault("OPS_EMAIL", "ops@example.com"),

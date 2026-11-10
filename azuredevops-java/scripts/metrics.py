@@ -11,7 +11,7 @@ Must pass (exit status 1 if any fails):
     a person took a Revising ticket by assigning it, which keeps the agent off)
   - webhook pickups: p95 under 10 seconds from status change to claim
   - no duplicate work: at most one posted run per ticket per status window
-  - runs finish within the time budget: p95 under 10 minutes
+  - runs finish within the time budget: p95 under 4 minutes
 
 Reported, not pass/fail: poller pickups, failed attempts, and plan
 quality (first-pass review rate, rounds to pass, plans posted with
@@ -142,7 +142,7 @@ def main():
     # 4. Run duration.
     durations = [(r["finished_at"] - r["claimed_at"]).total_seconds() for r in runs
                  if r["finished_at"] and r["outcome"] in POSTED]
-    must(durations and p95(durations) < 600, "runs finish within the time budget (p95 under 10 min)",
+    must(durations and p95(durations) < 240, "runs finish within the time budget (p95 under 4 min)",
          f"p95 {p95(durations):.0f}s over {len(durations)} runs" if durations else "no finished runs yet")
 
     print()

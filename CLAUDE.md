@@ -47,7 +47,7 @@ Each demo has its own Makefile, compose project, `.env` and `.state/`, and is ru
 - **Statuses (4):** Ready for Test Planning, Generating, In Review, Revising. Backlog (New in Azure DevOps) and Ready for Development sit outside the workflow.
 - **Transitions (verbs, Title Case):** Start Test Planning, Begin Generation, Submit for Review, Pass Review, Fail Review, Resubmit for Review. In Azure DevOps each verb is a change of State (table in the plan and in `AzureDevOps.TRANSITIONS`).
 - **Generate run / revise run:** one stateless agent execution, triggered by entering Generating or Revising.
-- **Claim:** a row in the `claims` table that gives one run exclusive ownership of a ticket; expires after 15 minutes.
+- **Claim:** a row in the `claims` table that gives one run exclusive ownership of a ticket; expires after 5 minutes.
 - **Failed attempt:** a late finish or an expired claim. Hitting the self-check cap is not a failed attempt.
 - **Generator source material:** everything in `generator/` (templates, compliance rules, criteria, examples, memory). Coolhand PRs change only this.
 
