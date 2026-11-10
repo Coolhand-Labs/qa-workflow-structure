@@ -30,6 +30,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -65,6 +66,23 @@ public final class Run {
     }
 
     private Run() {}
+
+    /**
+     * Read the shared prompts, schemas and agent settings (shared/agent/) now. The listener calls this at startup.
+     *
+     * <p>They are held in static fields, so without this they were first read by the first run. If the folder
+     * couldn't be read then (for example, a bind mount left empty after the folder was replaced on the host),
+     * the class failed to load and every later run in that JVM failed too, until a restart. Loading at startup
+     * makes a missing folder stop the listener with a clear error, and keeps a later change on the host from
+     * reaching a running listener. generator/ is still read on every run, so a merged change takes effect
+     * without a restart.
+     */
+    public static void loadSharedMaterial() {
+        Objects.requireNonNull(Generate.CRITIC_SEVERITY, "critic_severity missing from shared/agent/agent.json");
+        Objects.requireNonNull(Generate.CRITIC_SYSTEM);
+        Objects.requireNonNull(Llm.METADATA_BLOCK);
+        Objects.requireNonNull(Improvement.WORKLOAD, "coolhand.workload missing from shared/agent/agent.json");
+    }
 
     /** Run the agent for a ticket in Generating or Revising. Returns the run outcome. */
     public static String runAgent(Context ctx, Ticket ticket, UUID runId) {
@@ -124,15 +142,18 @@ public final class Run {
                         "policy_conflicts", result.policyConflicts().size(),
                         "seconds", Math.round(Duration.between(started, Instant.now()).toMillis() / 1000.0)));
                 return outcome;
-            } catch (Exception err) {
+            } catch (Throwable err) {
                 // A crash leaves the claim in place on purpose: when it expires, the
                 // next pickup records an expired-claim failure, which counts toward
                 // the failed-attempt cutoff.
+                // Throwable, not Exception: the run is submitted to an executor, which keeps
+                // anything thrown in a Future nobody reads, so an Error (such as a class that
+                // couldn't load) would otherwise end the run with nothing logged.
                 log.error("run crashed", Log.fields("ticket", ticket.key(), "run_id", runId.toString(), "error", traceback(err)));
                 Coord.finishRun(conn, runId, "error");
                 return "error";
             }
-        } catch (Exception err) {   // the coordination database is down: the claim expires and the poller retries
+        } catch (Throwable err) {   // the coordination database is down: the claim expires and the poller retries
             log.error("run crashed", Log.fields("ticket", ticket.key(), "run_id", runId.toString(), "error", traceback(err)));
             return "error";
         }

@@ -5,6 +5,7 @@ import com.example.qademo.Coord;
 import com.example.qademo.Json;
 import com.example.qademo.Log;
 import com.example.qademo.agent.Llm;
+import com.example.qademo.agent.Run;
 import com.example.qademo.db.Migrate;
 import com.example.qademo.tickets.TicketError;
 import com.example.qademo.listener.Webhook.Event;
@@ -53,6 +54,15 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         Config settings = Config.load();
+        try {
+            Run.loadSharedMaterial();
+        } catch (Throwable err) {   // usually ExceptionInInitializerError around a missing file
+            // Not Shared.SHARED_DIR here: that class is the one that failed to load. The cause names the file.
+            Throwable cause = err.getCause() != null ? err.getCause() : err;
+            log.error("can't read the shared prompts and schemas (shared/agent/); stopping", Log.fields(
+                    "error", cause.getClass().getSimpleName() + ": " + cause.getMessage()));
+            System.exit(1);
+        }
         Dispatch.Context context = new Dispatch.Context(settings, Llm.fromEnv(), Executors.newFixedThreadPool(4));
         Main main = new Main(settings, context);
 

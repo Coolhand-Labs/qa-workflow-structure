@@ -1,11 +1,18 @@
 package com.example.qademo;
 
+import com.example.qademo.agent.Run;
 import com.example.qademo.db.Migrate;
+import com.example.qademo.listener.Dispatch;
+import com.example.qademo.tickets.Ticket;
+import com.example.qademo.tickets.TicketSystem;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
+import java.nio.file.NoSuchFileException;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -14,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -187,5 +195,34 @@ class CoordTest {
         assertTrue(Coord.recordCutoffAlert(conn, "T9", "QA-9", window));
         assertFalse(Coord.recordCutoffAlert(conn, "T9", "QA-9", window));
         assertTrue(Coord.recordCutoffAlert(conn, "T9", "QA-9", window.plus(Duration.ofMinutes(5))));
+    }
+
+    /**
+     * A run that dies with an Error, not an Exception, is still logged and recorded, and keeps its claim.
+     * Found Nov 10, 2026: a class that couldn't load the shared prompts killed the run thread with nothing
+     * logged and no outcome recorded, and the ticket sat in Generating until the claim expired.
+     */
+    @Test
+    void runThatDiesWithAnErrorIsRecordedAndKeepsItsClaim() throws SQLException {
+        UUID run = UUID.randomUUID();
+        Coord.claim(conn, "T10", "QA-10", run, "a", FIFTEEN_MINUTES);
+        Coord.startRun(conn, run, "T10", "QA-10", "generate", "webhook", Coord.now(), "a");
+        TicketSystem tickets = (TicketSystem) Proxy.newProxyInstance(TicketSystem.class.getClassLoader(),
+                new Class<?>[] {TicketSystem.class}, (proxy, method, args) -> {
+                    throw new ExceptionInInitializerError(new UncheckedIOException(
+                            new NoSuchFileException("/srv/shared/agent/agent.json")));
+                });
+        Dispatch.Context ctx = new Dispatch.Context(Config.load(Map.of("COORD_DB_URL", testDbUrl)), null, null, tickets);
+        Ticket ticket = new Ticket("T10", "QA-10", "A story", "", "Generating");
+
+        assertEquals("error", Run.runAgent(ctx, ticket, run));
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT outcome, finished_at IS NOT NULL FROM runs WHERE run_id = '" + run + "'")) {
+            rs.next();
+            assertEquals("error", rs.getString(1));
+            assertTrue(rs.getBoolean(2));
+        }
+        // The claim stays, so its expiry records the failure, as for any crash.
+        assertTrue(Coord.holdsClaim(conn, "T10", run));
     }
 }
