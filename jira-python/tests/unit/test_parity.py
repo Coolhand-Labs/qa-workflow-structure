@@ -1,6 +1,6 @@
 """The Python runtime still matches tests/parity/cases.json, the contract both runtimes share.
 
-app-java's ParityTest checks the Java runtime against the same file. If
+azuredevops-java's ParityTest checks the Java runtime against the same file. If
 this fails after an intended change, regenerate the cases with
 `make parity-cases` and make the Java runtime match.
 """

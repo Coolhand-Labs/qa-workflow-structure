@@ -1,8 +1,8 @@
 """Build tests/parity/cases.json: inputs and the Python runtime's outputs for every piece of agent logic.
 
-The two runtimes (app/ in Python, app-java/ in Java) must behave the same.
+The two runtimes (jira-python/app/ in Python, azuredevops-java/app/ in Java) must behave the same.
 These cases are the contract: tests/unit/test_parity.py checks that the
-Python code still produces every output here, and app-java's ParityTest
+Python code still produces every output here, and azuredevops-java's ParityTest
 checks the Java code produces the same. They cover what reaches Claude
 (every prompt, schema and label, through full stub-model runs), what
 reaches Jira (plans, comments, the poller's JQL) and what reaches Coolhand
