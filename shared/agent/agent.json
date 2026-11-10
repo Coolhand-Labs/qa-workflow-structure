@@ -1,0 +1,23 @@
+{
+  "request_metadata": {
+    "company": "DemoCare",
+    "category": "QA",
+    "agent": "QA test plan agent"
+  },
+  "coolhand": {
+    "reporter": "qa-test-planning-demo",
+    "workload": {
+      "key": "qa-test-plan-agent",
+      "name": "QA test plan agent",
+      "description": "Writes and revises test plans for user stories about DemoCare, a fictional telemedicine product."
+    }
+  },
+  "critic_severity": {
+    "CR-1": "Blocker",
+    "CR-2": "Blocker",
+    "CR-3": "Blocker",
+    "CR-4": "Minor",
+    "CR-5": "Minor",
+    "CR-6": "Flag"
+  }
+}

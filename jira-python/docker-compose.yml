@@ -1,4 +1,6 @@
-# QA test planning demo. Start everything with `make demo`.
+# QA test planning demo, Jira + Python. Start everything with `make demo` from this directory.
+# Shared material (../shared, ../generator, ../stories) is mounted read-only, so editing it
+# changes this demo and azuredevops-java/ alike.
 name: qa-demo
 
 services:
@@ -84,7 +86,8 @@ services:
       SMTP_PORT: "1025"
     volumes:
       - ./.state:/state:ro
-      - ./generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
+      - ../shared:/srv/shared:ro         # prompts, schemas, migrations: shared with azuredevops-java/
+      - ../generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 5s
@@ -125,7 +128,7 @@ services:
       STATE_DIR: /repo/.state
     volumes:
       - ./jira:/repo/jira:ro
-      - ./stories:/repo/stories:ro
+      - ../stories:/repo/stories:ro
       - ./.state:/repo/.state
     command: ["python", "-u", "/repo/jira/bootstrap/bootstrap.py"]
 

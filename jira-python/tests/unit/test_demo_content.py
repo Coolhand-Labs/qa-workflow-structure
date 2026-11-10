@@ -1,4 +1,4 @@
-"""Guards for the demo content in generator/, stories/ and jira/seed/.
+"""Guards for the demo content in generator/, stories/ and stories/seed/.
 
 These enforce two rules from the plan automatically:
   - generator memory stays within its size budget (so it never crowds out
@@ -22,9 +22,9 @@ MEMORY_WORD_BUDGET = 3000
 # three digits, so compliance rule references like LIC-1 or RX-2 don't match.
 ID_PATTERN = r"\b(?:[A-Z]+-)*(?:MBR|LIC|NPI|DEA|RX)(?:-[A-Z]+)*-\d{3,}\b"
 CONTENT = sorted(
-    [p for d in ("generator", "stories", "jira/seed") for p in (REPO / d).rglob("*.md")]
+    [p for d in ("generator", "stories") for p in (REPO / d).rglob("*.md")]
 )
-STORIES = sorted((REPO / "stories").glob("*.md")) + sorted((REPO / "jira" / "seed").glob("*.md"))
+STORIES = sorted((REPO / "stories").glob("*.md")) + sorted((REPO / "stories" / "seed").glob("*.md"))
 
 
 def test_content_found():
@@ -51,7 +51,7 @@ def test_fake_data_conventions(path):
 def test_every_seed_file_is_loaded_at_startup():
     from bootstrap import SEED_STORIES
     seeded = [name for name, _ in SEED_STORIES]
-    assert sorted(seeded) == sorted(p.name for p in (REPO / "jira" / "seed").glob("*.md"))
+    assert sorted(seeded) == sorted(p.name for p in (REPO / "stories" / "seed").glob("*.md"))
     assert seeded[0] == "sample-story.md" and len(seeded) >= 3
     assert len({label for _, label in SEED_STORIES}) == len(SEED_STORIES)
 

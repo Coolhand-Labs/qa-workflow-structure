@@ -9,7 +9,7 @@ iteration cap; if blockers remain at the cap, the plan posts with an
 "Unresolved critic blockers" section. A **Minor** issue never blocks: it goes
 into the plan's Reviewer notes for the reviewer to weigh. A **Flag** never
 triggers a fix round either, because the story itself may ask for the
-conflict; it goes in a warning at the very top of the plan and of the Jira
+conflict; it goes in a warning at the very top of the plan and of the ticket
 comment, so the reviewer sees at once that the plan may be invalid.
 
 ## Structural checks (deterministic)

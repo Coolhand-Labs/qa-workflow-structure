@@ -14,7 +14,7 @@ Steps:
      give the project board one column per workflow status.
   5. Register the webhook to the listener, signed with a shared secret.
   6. Create the agent's personal access token for the listener.
-  7. Create the seed stories in Backlog (jira/seed/, see SEED_STORIES).
+  7. Create the seed stories in Backlog (stories/seed/, see SEED_STORIES).
 
 Generated secrets (agent token, webhook secret, cached license key) go in
 .state/, which is gitignored.
@@ -483,7 +483,7 @@ def ensure_seed_stories(jira):
     """Create each seed story unless one with its label exists. Returns [(key, summary)]."""
     stories = []
     for filename, label in SEED_STORIES:
-        summary, description = read_story(JIRA_DIR / "seed" / filename)
+        summary, description = read_story(REPO / "stories" / "seed" / filename)
         jql = f'project = {PROJECT_KEY} AND labels = "{label}"'
         found = jira.post_json("/rest/api/2/search", {"jql": jql, "fields": ["status", "assignee"],
                                                        "maxResults": 1}).json()

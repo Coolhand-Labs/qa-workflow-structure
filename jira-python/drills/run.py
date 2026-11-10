@@ -80,7 +80,7 @@ def listeners(drill_settings: bool):
 
 
 def hostname(container):
-    return subprocess.run(["docker", "exec", container, "hostname"], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["docker", "inspect", "-f", "{{.Config.Hostname}}", container], capture_output=True, text=True).stdout.strip()
 
 
 def healthy(container):

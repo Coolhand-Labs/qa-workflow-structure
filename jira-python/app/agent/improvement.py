@@ -20,15 +20,12 @@ import contextlib
 import logging
 import os
 
+from app import shared
+
 log = logging.getLogger("agent.improvement")
 
-REPORTER = "qa-test-planning-demo"
-WORKLOAD = {
-    "key": "qa-test-plan-agent",
-    "name": "QA test plan agent",
-    "description": "Writes and revises test plans for Jira user stories about DemoCare, a fictional telemedicine product.",
-}
-
+REPORTER = shared.AGENT["coolhand"]["reporter"]
+WORKLOAD = shared.AGENT["coolhand"]["workload"]
 
 def _coolhand():
     if not os.environ.get("COOLHAND_API_KEY"):

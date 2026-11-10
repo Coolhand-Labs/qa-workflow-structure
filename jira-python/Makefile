@@ -1,4 +1,4 @@
-.PHONY: demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics test
+.PHONY: parity-cases demo open agent-logs down reset restart-jira bootstrap story logs smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics test
 
 COMPOSE := docker compose
 
@@ -18,7 +18,7 @@ demo: .env
 bootstrap:
 	$(COMPOSE) run --rm bootstrap
 
-## story: create a story in Backlog from a file, e.g. make story FILE=stories/01-cancel-visit.md
+## story: create a story in Backlog from a file in ../stories, e.g. make story FILE=stories/01-cancel-visit.md
 story:
 	@test -n "$(FILE)" || { echo "Usage: make story FILE=stories/<name>.md"; exit 1; }
 	$(COMPOSE) run --rm -T bootstrap python -u /repo/jira/bootstrap/create_story.py /repo/$(FILE)
@@ -60,9 +60,16 @@ agent-logs:
 test:
 	$(COMPOSE) build listener-app
 	$(COMPOSE) up -d --wait coord-db
-	$(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ./generator:/srv/generator:ro \
-		-v ./stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint sh listener-app \
+	$(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ../shared:/srv/shared:ro -v ../generator:/srv/generator:ro \
+		-v ../stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint sh listener-app \
 		-c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"
+
+## parity-cases: rebuild ../shared/parity/cases.json from this runtime after an intended agent change
+## (azuredevops-java's ParityTest checks the Java agent against it)
+parity-cases:
+	$(COMPOSE) build listener-app
+	$(COMPOSE) run --rm --no-deps -T -e LLM_MODE=stub -v ./tests:/srv/tests -v ../shared/parity:/srv/shared/parity -v ../generator:/srv/generator:ro \
+		-v ../stories:/srv/stories:ro -v ./jira:/srv/jira:ro --entrypoint python listener-app tests/parity/build_cases.py
 
 ## smoke-stack: check the running stack: listener copies, schema, signed webhooks through the load balancer
 smoke-stack:

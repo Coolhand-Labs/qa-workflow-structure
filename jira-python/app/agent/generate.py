@@ -16,6 +16,7 @@ import pathlib
 import time
 from dataclasses import dataclass, field
 
+from app import shared
 from app.agent import llm as llm_module
 from app.agent.plan import GENERATION_ORDER, Finding, acceptance_criteria, structural_findings
 
@@ -24,98 +25,16 @@ log = logging.getLogger("agent.generate")
 GENERATOR_DIR = pathlib.Path(__file__).resolve().parents[2] / "generator"
 # A Flag never triggers a fix round (the story itself may ask for the
 # conflict); it is shown at the very top of the plan for the reviewer.
-CRITIC_SEVERITY = {"CR-1": "Blocker", "CR-2": "Blocker", "CR-3": "Blocker", "CR-4": "Minor", "CR-5": "Minor",
-                   "CR-6": "Flag"}
+CRITIC_SEVERITY = shared.AGENT["critic_severity"]
 
-SECTIONS_SCHEMA = {
-    "type": "object",
-    # Property order is the dependency order: each section feeds the next.
-    "properties": {
-        "scope": {"type": "string", "description": "Body of section 1, Scope (Markdown, no heading)."},
-        "scenarios": {"type": "string", "description": "Body of section 4, Test scenarios: ### S<n> blocks."},
-        "preconditions": {"type": "string", "description": "Body of section 2, Preconditions."},
-        "actors": {"type": "string", "description": "Body of section 3: the actors table."},
-        "teardown": {"type": "string", "description": "Body of section 5, Teardown: numbered steps."},
-        "reviewer_notes": {"type": "string", "description": "Anything the reviewer should know, or 'None'."},
-        "policy_conflicts": {
-            "type": "array",
-            "description": "Every place where the story, a review comment or this plan treats as allowed something "
-                           "company policy (the compliance rules) forbids, for example prescribing a narcotic or a "
-                           "patient seeing a provider not licensed in their current location state. One or two "
-                           "sentences each, naming the rule. Empty if none. A scenario checking that DemoCare "
-                           "refuses the forbidden thing is not a conflict.",
-            "items": {"type": "string"},
-        },
-    },
-    "required": ["scope", "scenarios", "preconditions", "actors", "teardown", "reviewer_notes", "policy_conflicts"],
-    "additionalProperties": False,
-}
-
-REVISION_SCHEMA = {
-    "type": "object",
-    "properties": {
-        **SECTIONS_SCHEMA["properties"],
-        "responses": {
-            "type": "array",
-            "description": "One entry per review comment in this round.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "comment": {"type": "string", "description": "The comment's ID, e.g. R1."},
-                    "response": {"type": "string", "description": "What changed for it, or why nothing did. One or two sentences."},
-                },
-                "required": ["comment", "response"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": SECTIONS_SCHEMA["required"] + ["responses"],
-    "additionalProperties": False,
-}
-
-CRITIC_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "findings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "check": {"type": "string", "enum": list(CRITIC_SEVERITY)},
-                    "section": {"type": "string", "enum": GENERATION_ORDER},
-                    "finding": {"type": "string", "description": "What is wrong and what a fix needs, in one or two sentences."},
-                },
-                "required": ["check", "section", "finding"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["findings"],
-    "additionalProperties": False,
-}
-
-GENERATOR_SYSTEM = """You write test plans for DemoCare, a fictional telemedicine platform. Each plan is for one Jira user story and will be read by a QA reviewer and run later by a tester.
-
-Work from the reference material that follows: the test plan template, the test actor rules, the telemedicine compliance rules, the critic checklist your plan will be judged against, example plans that show what good looks like, and system knowledge about DemoCare. Facts about DemoCare come from that material and from the story and its review comments; if none of them describe something, it doesn't exist in DemoCare.
-
-Values the story or a reviewer gives, such as an insurance carrier name or a member ID, go into the plan exactly as given. Never replace, rename or remove them. Keeping personal data out of tickets is the people's job, not yours.
-Write the sections in this order, because each one feeds the next: Scope, then Scenarios, then Preconditions, then Test actors and data, then Teardown.
-- Scope decides everything else. Name the compliance areas the story touches, and only those; a story that doesn't touch an area gets no scenarios for it.
-- Scenarios cover every acceptance criterion by its number (AC1, AC2, ...) on a **Covers:** line, and every in-scope compliance rule by its ID. Include negative and edge paths. List the actors each scenario uses on an **Actors:** line, using exactly the names from the actors table, separated by commas.
-- Preconditions name the environment and every DemoCare subsystem the scenarios need.
-- Test actors and data contains only actors the scenarios use, with only the attributes they rely on. Values you make up yourself follow the fake-data conventions.
-- Teardown removes every actor and everything the scenarios created, naming each actor.
-
-The compliance rules are DemoCare company policy. If the story, a review comment or your own plan treats as allowed something they forbid (for example a narcotic prescription, or a patient booking a provider who isn't licensed in their current location state), still write the plan, and list each conflict in policy_conflicts so the reviewer sees at once that the plan may be invalid. Scenarios that check DemoCare refuses the forbidden thing are good testing, not conflicts.
-
-Return each section's body as Markdown without its heading."""
-
-CRITIC_SYSTEM = """You review test plans for DemoCare, a fictional telemedicine platform, before a human reviewer sees them. You did not write the plan; judge it with fresh eyes.
-
-Apply only the critic checks CR-1 to CR-6 from the critic checklist in the reference material. Structural completeness was already checked by code, so don't re-check it. Judge against the story, its acceptance criteria, its review comments, the compliance rules and DemoCare's system knowledge: an actor attribute, role or subsystem none of them describe doesn't exist.
-
-Data values are not yours to judge. Never report a finding about a value the story or a reviewer gave, such as an insurance carrier name or a member ID, and never ask for one to be changed or removed.
-Report only real problems, each tied to one check and the section that needs to change. If the plan is good, return no findings."""
+# The prompts and output schemas are in shared/agent/, read by both runtimes.
+# Property order in the sections schema is the dependency order: each
+# section feeds the next.
+SECTIONS_SCHEMA = shared.schema("sections")
+REVISION_SCHEMA = shared.schema("revision")
+CRITIC_SCHEMA = shared.schema("critic")
+GENERATOR_SYSTEM = shared.prompt("generator-system")
+CRITIC_SYSTEM = shared.prompt("critic-system")
 
 
 @dataclass

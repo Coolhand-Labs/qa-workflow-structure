@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "CR-1",
+              "CR-2",
+              "CR-3",
+              "CR-4",
+              "CR-5",
+              "CR-6"
+            ]
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "scope",
+              "scenarios",
+              "preconditions",
+              "actors",
+              "teardown"
+            ]
+          },
+          "finding": {
+            "type": "string",
+            "description": "What is wrong and what a fix needs, in one or two sentences."
+          }
+        },
+        "required": [
+          "check",
+          "section",
+          "finding"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "findings"
+  ],
+  "additionalProperties": false
+}
