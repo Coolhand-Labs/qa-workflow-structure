@@ -546,7 +546,13 @@ Verified on a new organization:
 - `make demo`, `make smoke-ado` and `make metrics`.
 - `make smoke-happy` with Sonnet 5.5: Generating 7 seconds after the state change, v1 in review at 87 seconds.
 - `make smoke-revise` with Sonnet 5.5: v2 answered both review comments; Fail Review with no comments got a question.
-- Both demos running side by side.
+- Both demos running side by side, including both full drill suites at once.
+- `make drills` (all nine pass).
+- The lifecycle:
+  - `make down` paused both hooks and removed every container.
+  - `make demo` then resumed the same project, with the hooks enabled at the new tunnel address.
+  - `make reset` deleted the hooks, project, process and fields.
+  - A fresh `make demo` recreated them under the same name. A project in the recycle bin doesn't block reusing its name.
 
 ## Build stages
 
