@@ -11,7 +11,7 @@ from datetime import timedelta
 import pytest
 
 from app import coord
-from app.jira_client import Ticket
+from app.jira_client import StatusChange, Ticket
 from app.listener import poller
 from app.listener.dispatch import Context
 
@@ -22,6 +22,7 @@ from test_claims import conn, test_db_url  # noqa: F401  (fixtures)
 class FakeJira:
     tickets: dict = field(default_factory=dict)      # key -> (Ticket, entered_at)
     transitions: list = field(default_factory=list)
+    came_from: dict = field(default_factory=dict)  # key -> the status before the current one
 
     def add(self, key, status, age, assignee=None):
         ticket = Ticket(id=f"id-{key}", key=key, summary="s", description="d", status=status, assignee=assignee)
@@ -40,6 +41,11 @@ class FakeJira:
     def status_entered_at(self, ref):
         return self._find(ref)[1]
 
+    def status_history(self, ref):
+        ticket, entered = self._find(ref)
+        came_from = self.came_from.get(ticket.key, "Generating")
+        return [StatusChange(entered - timedelta(hours=1), None, "Backlog"), StatusChange(entered, came_from, ticket.status)]
+
     def transition(self, key, name):
         self.transitions.append((key, name))
 
@@ -54,8 +60,11 @@ class Executor:
     def __init__(self):
         self.started = []
 
-    def submit(self, fn, ctx, ticket, run_id):
-        self.started.append(ticket.key)
+    def submit(self, fn, ctx, ticket, *args):
+        if fn.__name__ == "report_review":   # reporting to Coolhand: record it, don't run it
+            self.reported = getattr(self, "reported", []) + [(ticket.key, *args)]
+        else:
+            self.started.append(ticket.key)
 
 
 @dataclass
@@ -152,3 +161,21 @@ def test_a_ticket_that_moved_on_before_the_claim_is_released(ctx):
     assert ctx.executor.started == []
     with ctx.connect() as conn:
         assert coord.claim_state(conn, stale.id) == "none"
+
+
+def test_a_review_is_recorded_from_history_once_whichever_delivery_sees_it(ctx, conn):
+    """Fail Review is read from the ticket's history, so a late or out-of-order delivery still records it, once."""
+    from app.listener.dispatch import handle_change
+    ticket = ctx.jira.add("QA-9", "Revising", timedelta(minutes=1))
+    ctx.jira.came_from["QA-9"] = "In Review"
+    run = uuid.uuid4()
+    coord.claim(conn, ticket.id, "QA-9", run, "a", timedelta(minutes=15))
+    coord.start_run(conn, run, ticket.id, "QA-9", "generate", "webhook", coord.now(), "a")
+    coord.record_plan_version(conn, ticket.id, "QA-9", 1, run, "10009")
+    coord.release(conn, ticket.id, run)
+    # An unrelated delivery (say, an assignee change) arrives first, with no status change in its body.
+    assert handle_change(ctx, "QA-9", None).startswith("started")
+    assert handle_change(ctx, "QA-9", ("In Review", "Revising")) == "already claimed"
+    rows = conn.execute("SELECT review_outcome FROM plan_versions WHERE ticket_id = %s", (ticket.id,)).fetchall()
+    assert rows == [("fail",)]
+    assert ctx.executor.reported == [("QA-9", 1, "fail")]   # Coolhand hears about it once

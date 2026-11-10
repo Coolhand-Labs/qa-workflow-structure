@@ -132,18 +132,23 @@ def latest_plan_version(conn, ticket_id: str) -> tuple[int, str] | None:
                            ORDER BY version DESC LIMIT 1""", (ticket_id,)).fetchone()
 
 
-def record_review(conn, ticket_id: str, outcome: str) -> int | None:
-    """Record pass or fail on the latest plan version; returns its version.
+def record_review(conn, ticket_id: str, outcome: str, window_start: datetime) -> int | None:
+    """Record pass or fail on the latest plan version; returns its version, or None if there was nothing to record.
 
-    The latest review wins. A version can be reviewed more than once: Fail
+    window_start is when the ticket entered Ready for Development or Revising
+    (from its status history). Each review is recorded once, on the version
+    that was in review: seeing the same window again (a duplicate webhook,
+    another event for the ticket, the poller, even after the revise run has
+    posted the next version) records nothing. A version can be reviewed more than once: Fail
     Review with no comments leaves the same version in review, and the next
-    Pass Review or Fail Review replaces the outcome. A duplicate webhook just
-    writes the same outcome again.
+    Pass Review or Fail Review, a new window, replaces the outcome.
     """
-    row = conn.execute("""UPDATE plan_versions SET review_outcome = %s, reviewed_at = now()
+    row = conn.execute("""UPDATE plan_versions SET review_outcome = %s, reviewed_at = now(), review_window_at = %s
                           WHERE ticket_id = %s AND version = (
                               SELECT max(version) FROM plan_versions WHERE ticket_id = %s)
-                          RETURNING version""", (outcome, ticket_id, ticket_id)).fetchone()
+                            AND NOT EXISTS (SELECT 1 FROM plan_versions
+                                            WHERE ticket_id = %s AND review_window_at = %s)
+                          RETURNING version""", (outcome, window_start, ticket_id, ticket_id, ticket_id, window_start)).fetchone()
     return row[0] if row else None
 
 

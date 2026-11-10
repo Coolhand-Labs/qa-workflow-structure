@@ -1,8 +1,8 @@
 # QA Test Plan Generation — Jira Workflow Plan
 
-Oct 13, 2026 · @Keith Weinberg · Updated Oct 21, 2026
+Oct 13, 2026 · @Keith Weinberg · Updated Nov 10, 2026
 
-QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top.
+QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top. The same system also runs on Azure DevOps with a Java agent (see Demos).
 
 ## Overview
 
@@ -12,6 +12,25 @@ The system has three layers that work together:
 2. **Per-ticket revision loop** — when a review fails, the agent revises the plan using the Jira comments left during review as its feedback.
 3. **Improvement layer** — Coolhand Labs passively observes review comments and pass/fail rates across tickets over time, and suggests changes to how the generator itself works. It tunes the generator; it does not edit individual plans.
 
+## Demos
+
+Decided Nov 10, 2026: the repository is a master directory holding two demos of the same system.
+
+| Demo | Ticketing system | Listener, poller and agent | Ports |
+| --- | --- | --- | --- |
+| `jira-python/` | Jira Data Center, local in Docker | Python | 8080, 8090, 8025 |
+| `azuredevops-java/` | Azure DevOps Services, in the cloud | Java 25 (Corretto), Coolhand's coolhand-java SDK | 8190, 8125 |
+
+Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below.
+
+- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so both can run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
+- **Shared material is read live by both.** These live once at the top level and are mounted read-only into both demos' containers, so an edit changes both:
+  - `shared/agent/`: system prompts, output schemas, the request label, the Coolhand workload, the critic severities.
+  - `shared/db/migrations/`: the coordination schema.
+  - `generator/` and `stories/`; the seed stories moved from `stories/seed/` to `stories/seed/`.
+  - The prompts say "user story", not "Jira user story".
+- **Parity cases keep the two agents the same.** `make parity-cases` in `jira-python/` rebuilds `shared/parity/cases.json` from the Python agent. The cases cover everything that reaches Claude (every request in full stub-model runs), plan assembly and parsing, review rounds, poller alerts and Coolhand feedback. The Java agent's `ParityTest` must match them. Cases about Jira itself (webhook bodies, Jira time formats, the JQL query) don't apply to the Java side. The announcement comment is compared with its markup removed, because Jira markup and Markdown differ.
+
 ## Scope and assumptions
 
 - **Demonstration system.** This build demonstrates using Jira to generate test plans automatically and reliably: every story moved into test planning gets a plan, none are lost or done twice, and failures recover on their own. It is not a production deployment. Where production would differ (for example a managed database), the plan says so.
@@ -19,7 +38,7 @@ The system has three layers that work together:
 - **Writes plans only.** The system generates and revises test plans. It does not run them: creating test actors, executing scenarios and tearing down are described *in* the plan for whoever runs it later, and nothing in this system performs them.
 - **No PHI or PII.** By rule, demo tickets, comments, test actors and data contain no protected health information or personally identifiable information. Every actor is fictional. Telemedicine compliance rules serve only as a source of test scenarios.
 - **People keep PHI and PII out; the system doesn't police it.** Decided by the product owner (Oct 22, 2026). The no-PHI rule is an operating rule for the people writing stories and comments. The agent never flags, rewrites or removes values they give, such as an insurance carrier (for example Aetna) or a member ID, and these go into the plan as written. The fake-data conventions apply only to values the agent makes up and to the demo content we write.
-- **All content is dummy content we create.** Templates, compliance rules, examples and stories are written for this repository (see Demo content). No client materials, skills library or existing agents are used; the repository's own `generator/` and `app/agent/` directories are the sample agent areas.
+- **All content is dummy content we create.** Templates, compliance rules, examples and stories are written for this repository (see Demo content). No client materials, skills library or existing agents are used; the repository's own `generator/`, `jira-python/app/agent/` and `azuredevops-java/app/.../agent/` directories are the sample agent areas.
 - **Coolhand Labs is a third-party product** ([coolhandlabs.com](https://coolhandlabs.com)). We integrate with it and do not build it. It is optional in the demo: without a Coolhand API key, everything else runs and the improvement layer is simply off.
 
 ## Jira statuses
@@ -256,14 +275,14 @@ The agent is not a persistent process that watches Jira. It is a function that r
 
 &#91;embedded content: runtime architecture · listener, stateless run, batch improvement job\]
 
-- **Listener service (always on, deliberately thin)** — receives Jira webhooks, backed by a slower poller that catches anything the webhooks miss (see Triggering and recovery below). It does three things: notices that a ticket needs the agent and starts a run on the server that won the claim; records review outcomes in `plan_versions` when Pass Review or Fail Review fires; and reports those outcomes and comments to Coolhand.
+- **Listener service (always on, deliberately thin)** — receives Jira webhooks, backed by a slower poller that catches anything the webhooks miss (see Triggering and recovery below). It does three things: notices that a ticket needs the agent and starts a run on the server that won the claim; records review outcomes in `plan_versions` when Pass Review or Fail Review happens; and reports those outcomes and comments to Coolhand. Whether a review just happened is read from the ticket's status history (the latest change is In Review to Ready for Development or to Revising), not from the webhook body. So any delivery for the ticket, or the poller, records it, and a lost Fail Review webhook no longer loses the outcome. Each review is recorded once: `plan_versions.review_window_at` holds the status window that recorded it, and a later sighting of the same window, even after the next version exists, changes nothing and sends Coolhand nothing more (decided Nov 10, 2026, migration 003).
 - **Postgres (shared coordination state)** — holds ticket claims and failed-attempt records so that every listener server agrees on who is working a ticket (see Triggering and recovery), plus the index of plan versions (see Plan storage and versions). The plan files themselves live in Jira.
 - **Agent run (stateless, per transition)** — assembles the context (story, acceptance criteria, compliance rules, and in revise mode the current plan and review comments), loads the generator's source material from `generator/`, and calls the Claude API. It then writes the plan and any comments back to the ticket and transitions the status. When the run ends, nothing stays resident.
 - **Division of labor** — your software owns everything stateful and side-effecting: Jira I/O, credentials, reading and writing tickets, moving statuses, retries. Claude owns the reasoning: turning inputs into a plan and judging it. Claude never touches Jira directly — it receives context and returns text — so the component with credentials and mutation rights stays firmly in your control.
 - **One Jira boundary, two implementations** — all Jira reads and writes go through a single interface in `app/jira_client/`: read a ticket, its comments and status history; add a comment or attachment; set a field; run a transition; parse and verify an incoming webhook. Nothing else in the system knows which Jira it is talking to. The first build implements Jira Data Center (the self-contained demo). A Jira Cloud implementation can be added later without touching the listener, claims, poller or agent (see Jira Cloud below).
 - **Coolhand Labs** — an external service, not a component we run. The agent run sends traces to it through the SDK. When a review passes or fails, the listener reports the comments and outcome for that plan version. Coolhand does its analysis on its own schedule and opens PRs against the `generator/` directory.
 
-**Implementation language.** Everything is written in Python: the listener service, the poller and the stateless agent runs. Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
+**Implementation language.** In the Jira demo everything is written in Python: the listener service, the poller and the stateless agent runs. (The Azure DevOps demo's are Java; see Azure DevOps + Java demo.) Python covers the web endpoint, the Jira client, scheduling, Postgres access, the Claude API calls and the Coolhand SDK.
 
 **Model.** The agent uses Claude Sonnet 5.5 (`claude-sonnet-5-5`) with adaptive thinking at `high` effort for every call (generate, revise, fix and critic). It is cheaper and faster than Opus, which matters because every story costs at least a generate call and a critic call. `AGENT_MODEL` in `.env` switches it, for example to `claude-opus-5-5` for comparison.
 
@@ -404,45 +423,39 @@ A throwaway spike, run outside the repository, proved that every piece of Jira s
 
 ### Repository layout
 
-The README explains this layout and points straight to where the Jira triggers and the agent code live.
+The top-level README is an index of the two demos; each demo's README explains its commands and where its triggers and agent code live.
 
 ```
-README.md                  how to run the demo; where triggers and agent code live
-Makefile                   make demo / story / down / reset / drill-*
-docker-compose.yml
-.env.example               ANTHROPIC_API_KEY (required), COOLHAND_API_KEY (optional)
+README.md                  index of the demos and what they share
+Makefile                   make test: both demos' tests
+qa_workflow_plan.md        this plan
 
-jira/                      everything that lives in Jira: the triggers
-  workflow/                statuses, transitions, screens (Begin Generation, Pass Review, …)
-  webhooks/                which events call the listener, and its URL
-  fields/                  custom field definitions
-  bootstrap/               first-start setup scripts that apply all of the above
-  seed/                    the three stories created at startup
-
-generator/                 the generator's source material: what Coolhand PRs change
-  templates/
-    test-plan.md           test plan template
-    test-actors.md         test user (actor) templates
+shared/                    read by both demos (mounted read-only)
+  agent/                   system prompts, output schemas, request label, Coolhand workload, critic severities
+  db/migrations/           coordination database schema
+  parity/cases.json        the Python agent's outputs; the Java agent must match them
+generator/                 the generator's source material: what Coolhand PRs change (shared)
+  templates/               test plan template, test actor templates
   compliance/              telemedicine compliance rules
   criteria/                critic checklist and severities
   examples/                example plans
-  memory/
-    system-knowledge.md    the fictional telemedicine product: subsystems, roles, quirks
-    lessons.md             rules learned from recurring review feedback
+  memory/                  system-knowledge.md (the fictional product), lessons.md
+stories/                   example stories for `make story`; seed/ holds the three startup stories
 
-app/                       Python services
-  listener/                webhook endpoint, poller, claims
-  agent/                   generate, revise, self-check loop, critic; improvement.py reports to Coolhand
-  jira_client/             the single Jira interface; Data Center implementation (Cloud later)
-  db/                      coordination database schema and migrations
+jira-python/               the Jira + Python demo
+  Makefile, docker-compose.yml, .env.example, README.md
+  jira/                    everything that lives in Jira: workflow, webhooks, fields, bootstrap
+  app/                     listener/, agent/, jira_client/, db/ (Python)
+  deploy/load-balancer/    nginx config for the listener copies
+  tests/                   unit, integration, smoke, parity (build_cases.py)
+  drills/, scripts/        failure drills; metrics.py
 
-deploy/
-  load-balancer/           nginx config for the listener copies
-
-stories/                   example stories for `make story`
-drills/                    scripted failure drills (make drills)
-scripts/                   metrics.py: the success criteria from Jira history and the coordination database
-tests/
+azuredevops-java/          the Azure DevOps + Java demo
+  Makefile, docker-compose.yml, .env.example, README.md
+  ado/                     Azure DevOps setup and teardown (Python): process.json, bootstrap, pause, destroy
+  app/                     Maven project: listener/, agent/, tickets/ (the interface), ado/ (Azure DevOps)
+  deploy/load-balancer/    nginx config for the listener copies
+  tests/smoke/, drills/, scripts/
 ```
 
 **The README must cover:**
@@ -455,13 +468,93 @@ tests/
 - how to connect Coolhand, which is optional
 - the 3-hour license limit and how to restart
 
+## Azure DevOps + Java demo
+
+Added Nov 10, 2026. `azuredevops-java/` has the same workflow, guarantees and failure drills as the Jira demo, with Azure DevOps Services as the ticketing system and the listener, poller and agent in Java.
+
+### Hosting
+
+- **Azure DevOps Services runs in the cloud, in an organization the user already has.** The Server edition wasn't chosen.
+  - Organizations can't be created by API. The user supplies `ADO_ORG_URL` and a personal access token (`ADO_PAT`, full access, short expiry).
+  - `make demo` creates two things in that organization, unless they exist:
+    - an inherited process, "QA Test Planning Demo", from Agile
+    - a project on that process (`ADO_PROJECT`, default `QA-Test-Planning-Demo`)
+  - It records everything it created in `.state/ado.json`, including the board URL that `make open` opens.
+- **The rest runs in local Docker**: listener copies, nginx, Postgres and Mailpit.
+- **A cloudflared quick tunnel** (free, no account) gives the service hooks a public HTTPS address. Its address changes on every start, so `make demo` re-points the hooks each time.
+- **Lifecycle:**
+  - **Resuming.** An Azure DevOps Services project can't be stopped. "Bringing the instance up" therefore means `make demo` re-enabling the service hooks at the new tunnel address.
+  - **`make down`** pauses the hooks (`disabledByUser`) and stops the containers. The project and data stay.
+  - **`make reset`** deletes, in order: the hooks, the project, the process and the six custom fields (fields are organization-wide). It then clears the local data. Azure DevOps keeps a deleted project in its recycle bin for 28 days.
+
+### Mapping the workflow
+
+- **Statuses.** The User Story type gets these states:
+  - Ready for Test Planning (category Proposed)
+  - Generating, In Review, Revising (In Progress)
+  - Ready for Development (Resolved)
+
+  Backlog is the built-in New state. Agile's Active and Resolved are hidden. Closed stays, because Azure DevOps needs a Completed state. The board's columns follow the states. Bugs are kept off the board (`bugsBehavior: asTasks`).
+- **Transitions.** Azure DevOps has no named transitions. Each verb is a change of State, kept as a table in `AzureDevOps.TRANSITIONS`; for example, Fail Review is In Review → Revising.
+  - The agent's moves check the current state first and use a `test /rev` patch, so a move fails if the item changed since it was read.
+  - People can change State freely. The listener re-reads the item and acts only on the states it knows, as in the Jira demo when someone moves a ticket by hand.
+- **Fields.** The six visibility fields become `Custom.*` fields (TestPlanVersion, CriticBlockersUnresolved, AgentRunId, AgentStartedAt, AgentFinishedAt, FailedAttemptCount). They are shown in a "Test planning agent" group on the story form.
+- **Fail Review unassigns.** A process rule replaces Jira's post-function: when State is Revising and State changed, clear Assigned To. The REST API has no "state changed to" condition, so the rule uses the two conditions `when` and `whenChanged`.
+- **Story text.** Descriptions are HTML. Bootstrap writes a story one `<div>` per line, and the agent turns HTML back into the same text, so acceptance criteria parse as they do in Jira. If a person uses the Acceptance Criteria field instead, it is appended.
+- **Comments and attachments.** The agent's comments are Markdown (the comments API's `format=markdown`). Plans are work item attachments (`AttachedFile` relations), and the announcement links to the plan.
+
+### Identity
+
+Azure DevOps Services accounts are real Microsoft accounts, so the agent can't have a demo account of its own: it acts as the token's owner, who is also the reviewer.
+
+- **Comments.** Every agent comment starts with a marker line, "🤖 **QA test plan agent**". `review_rounds` uses it in place of comparing usernames. Azure DevOps stores the emoji as an HTML entity, so the marker is matched after unescaping.
+- **Assignment.** The agent never assigns itself; Agent Run Id and the state show which run is working. So any assignee on a Revising story is a person who took it over, and the "assigned to a person" rule and the poller's query carry over.
+- **Assignee changes as webhooks.** Every assignee change counts as a possible hand-back. In the Jira demo, the agent's own assignment changes are filtered out; here there are none.
+
+### Webhooks and the poller
+
+- **Service hooks.** Two subscriptions, `workitem.created` and `workitem.updated`, for User Stories, with all resource details.
+  - Azure DevOps can't sign deliveries, so each subscription sends a custom header, `X-QA-Demo-Secret`, holding the shared secret. The tunnel carries it over HTTPS, and the listener compares it in constant time.
+  - The body is only a hint, as in the Jira demo: the listener re-reads the work item.
+- **The poller** queries with WIQL (`AzureDevOps.WORKING_WIQL`): working states, leaving out Revising stories with an assignee.
+- **Out-of-order deliveries.** Azure DevOps delivers service hooks a few seconds late, and not always in order. The first live revision test found two races, both fixed in both demos by recording reviews from history, once per status window (see Runtime architecture):
+  - An earlier event (an assignee change) was handled after the story had entered Revising. It started the revise run without recording the Fail Review, and with a fast run the Fail Review event then found the story back in In Review.
+  - A late Fail Review delivery, after the revise run had attached v2, recorded the fail on v2 as well.
+- **Pickup time.** Webhook pickups take about 7 to 8 seconds, against about 0.2 seconds for local Jira. Almost all of that is Azure DevOps' own delivery delay. Smoke tests allow 15 seconds from the state change to Generating; `make metrics` keeps the 10-second p95 target, which held at 8.2 seconds.
+
+### Java runtime
+
+- **Ported from the Java runtime written earlier on the `JAVA-module` branch** (not merged):
+  - config, claims (`Coord`), migrations, generation and self-check, plans, review feedback, Claude client, stub model, Coolhand reporting, listener, dispatch, poller
+  - the claim tests and the parity tests
+
+  Jira was built into that code. Here every ticketing call goes through a `TicketSystem` interface (`tickets/`), with an Azure DevOps implementation (`ado/AzureDevOps.java`).
+- **Coolhand's SDK comes from GitHub, not a vendored copy.** The Dockerfile's build stage fetches github.com/Coolhand-Labs/coolhand-java at a pinned commit (`COOLHAND_JAVA_REF` in `docker-compose.yml`) and installs it into the local Maven repository. The app depends on `com.coolhandlabs:coolhand-java:0.1.0`. Taking a new SDK means bumping the commit.
+- **Feedback wording.** Coolhand feedback says "human review in Azure DevOps" where the Jira demo says "in Jira"; otherwise it matches the parity cases.
+
+### Setup findings (Nov 10, 2026)
+
+What the Azure DevOps REST API needed, found during the first live setup:
+
+- `connectionData` needs `api-version=7.1-preview`.
+- New states must be added without an explicit order. Azure DevOps orders them by category and rejects an order that breaks it.
+- Form layout page IDs contain spaces and must be URL-encoded. Not every section accepts a new group, so bootstrap tries each section in turn.
+- Rule conditions need an explicit `field`.
+
+Verified on a new organization:
+
+- `make demo`, `make smoke-ado` and `make metrics`.
+- `make smoke-happy` with Sonnet 5.5: Generating 7 seconds after the state change, v1 in review at 87 seconds.
+- `make smoke-revise` with Sonnet 5.5: v2 answered both review comments; Fail Review with no comments got a question.
+- Both demos running side by side.
+
 ## Build stages
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
 
 1. **Jira bootstrap.** Done. `jira/bootstrap/bootstrap.py` configures a fresh Jira in one pass and changes nothing when run again, with the workflow XML, statuses, fields, webhook and sample story as readable files in `jira/`. Its smoke test walks a story through every transition as the right users and checks the comment, the role condition and that every webhook arrives signed.
 2. **Compose skeleton.** Done. All containers, with the listener started before Jira; two listener copies behind nginx that verify signed webhooks and serve `/health`; the coordination schema applied on startup under an advisory lock. The schema adds a `runs` table, one row per agent run kept forever, because `claims` holds only the latest run per ticket and the success metrics need the history. `make smoke-stack` checks it end to end.
-3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Thirteen seed stories in `stories/` with `make story` to load them; the three startup stories in `jira/seed/` are loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap, and `13-narcotic-prescription.md` the one built to trip the policy warning. `make test` enforces the memory budget and the fake-data conventions on all the content we write. (The agent had a matching runtime check, ST-6, on its plans; it was removed on Oct 22, 2026, because policing what people enter isn't the system's job. See Scope and assumptions.)
+3. **Demo content and seed stories.** Done. Templates, compliance rules (`generator/compliance/telemedicine-rules.md`), critic checklist, two hand-written example plans, and generator memory describing the fictional product DemoCare (about 1,300 of the 3,000-word budget). Thirteen seed stories in `stories/` with `make story` to load them; the three startup stories in `stories/seed/` are loaded by bootstrap. `12-pharmacist-review.md` is the story built to hit the self-check cap, and `13-narcotic-prescription.md` the one built to trip the policy warning. `make test` enforces the memory budget and the fake-data conventions on all the content we write. (The agent had a matching runtime check, ST-6, on its plans; it was removed on Oct 22, 2026, because policing what people enter isn't the system's job. See Scope and assumptions.)
 4. **Happy path.** Done. Webhooks, claims, generation, self-check and posting version 1, with a human reviewer using Pass Review. Built with both listener copies from the start, since the claim makes that safe; the logs show the second copy skipping the Generating webhook as already claimed. A stub model (`LLM_MODE=stub`) makes the flow testable without the Claude API. `make smoke-happy` checks it end to end. A crashed run leaves its claim in place on purpose, so expiry records the failure; the poller that then picks the ticket up comes in stage 7.
 5. **Revision loop.** Done. Fail Review records the fail on the version reviewed and starts a revise run under the same claim rules. The run reads the plan version back from its Jira attachment, revises it from the latest round's comments (earlier rounds as history), runs the same self-check, attaches the next version and answers each comment in its announcement. Fail Review with no comments gets a question and no new version. The `generator/` material goes first in the prompt and is cached. The output schema is part of the cached prefix, so each call type (generate and fix, revise, critic) has its own cache entry. Within 5 minutes, a second call of the same type reads it (seen on Sonnet: the second critic call read about 10,300 cached tokens). `make smoke-revise` checks it end to end.
 6. **Redundancy.** Done. Both listener copies behind the load balancer. `make smoke-redundancy` sends one webhook 11 times across both copies (exactly one run), then stops a copy and checks the next webhook still produces a plan. The first run of that test lost a webhook: when a copy stopped, Docker's DNS briefly failed the shared `listener-app` name, nginx emptied its whole upstream, answered Jira with a 502, and Jira doesn't retry. nginx now lists each copy by its own name, with a 2-second connect timeout and a retry on the other copy. A webhook can still be lost when both copies are down, which is what the stage 7 poller is for.
@@ -477,6 +570,8 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
    - Policy warning (a story asking for narcotic prescriptions): plan posted without a fix round, with the warning above its first section and at the start of the announcement comment (added Oct 22, 2026).
 8. **Coolhand.** Code done: traces, call labels, review feedback and outcomes (see Improvement layer). Verified with a real revision cycle: traces delivered with no failures, and all three reviews accepted. Still to do: confirm feedback matching in the dashboard, connect the repository for PRs, and run enough reviews for patterns to emerge. Seed reviews with a recurring piece of feedback (the same kind of gap flagged on several tickets) so there is a pattern for Coolhand to find within the demo's timeframe.
 9. **README and dry run.** Done. The README has prerequisites, a 10-minute demo script and every command; `make metrics` checks the must-pass success criteria from Jira history and the coordination database. Dry run (Oct 21, 2026), from a fresh clone of the repository into an empty directory on the development machine, following only the README with just `ANTHROPIC_API_KEY` set: `make demo` took 206 seconds with no manual Jira steps and left `QA-1` in Backlog; the demo script on `QA-1` with Sonnet 5.5 moved it to Generating within 5 seconds, posted v1 after 111 seconds and v2 75 seconds after Fail Review (answering the comment with three new scenarios), then Pass Review; `make test` (90), `make smoke-stack` and all eight drills passed; `make metrics` met all must-pass criteria (12 of 12 entries got a run, webhook pickup p95 0.2 seconds, no duplicate work, run p95 110 seconds). Not yet done: the dry run on a separate clean machine, and a first-time reader following the README without help.
+
+10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
 
 ## Success criteria
 
@@ -524,6 +619,9 @@ This demo shows that Jira can drive test plan generation reliably, so success me
   - **Trace capture.** Unchecked whether the Coolhand SDK (pinned to 0.10.0, which hooks the Anthropic SDK's `httpx2`) captures OpenAI, Gemini and xAI SDK traffic, and whether `coolhand.with_context` workload and template labels attach to those calls.
   - **Feedback matching.** Feedback is matched on the Anthropic request ID stored in `plan_versions.coolhand_trace_id`. Confirm which ID each provider exposes and whether Coolhand's `create_feedback` matches on it.
   - **Label behaviour.** Confirm each provider's models return the pinned label and leave the answer unaffected by it. Gemini may reorder answer keys unless an explicit property order is set; the agent doesn't care, but check whether Coolhand expects the label first. Drills use the stub model, so this needs a real call per provider.
+- **A separate agent account in Azure DevOps.** The agent acts as the token's owner, so in the Azure DevOps demo the agent and the reviewer are one account, told apart by the comment marker. An optional `ADO_AGENT_PAT` for a second account, such as a free extra user, would let the agent assign itself and comment under its own name, as in Jira. Is it worth the extra setup?
+- **A stable tunnel address.** The quick tunnel's address changes on every `make demo`, which is why the hooks are re-pointed each time. A named Cloudflare tunnel or ngrok with a reserved domain would give a fixed address but needs an account. While the tunnel is down, deliveries fail; Azure DevOps retries for a while and may then put a subscription on probation. The poller covers anything missed.
+- **Deleting the process on `make reset`.** Reset deletes the process and the six organization-wide custom fields. If another project in the organization has been moved onto the demo's process, the delete fails and reset keeps them, with a note. Should reset ever remove them more forcefully?
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 
 ## Demo content
@@ -538,7 +636,7 @@ Everything the agent works from is dummy content written for this repository. No
 - **Critic criteria** (`generator/criteria/`): the critic checklist and severities from this plan.
 - **Example plans** (`generator/examples/`): one or two hand-written plans that show what good looks like. These double as the baseline for the hand-written comparison in Success criteria.
 - **Generator memory** (`generator/memory/`): `system-knowledge.md` written in full, describing the fictional telemedicine product, and `lessons.md` with a handful of starter notes (see Generator memory).
-- **Stories** (`jira/seed/` and `stories/`): the three stories loaded on first start, plus the 10 to 15 seed stories from Build stages.
+- **Stories** (`stories/seed/` and `stories/`): the three stories loaded on first start, plus the 10 to 15 seed stories from Build stages.
 
 **Fake-data conventions.** Every template, example and story follows these, so nothing looks like real personal data:
 

@@ -1,0 +1,38 @@
+{
+  "_comment": "The Azure DevOps side of the workflow, which bootstrap.py creates: an inherited process (from Agile) whose User Story type has the workflow's states, the agent's visibility fields and the Fail Review rule. Statuses match the Jira demo; transitions are state changes (see the transitions map in app/.../ado/AzureDevOps.java).",
+  "process": {
+    "name": "QA Test Planning Demo",
+    "description": "Test planning workflow for the QA test plan agent demo. Created by make demo; deleted by make reset.",
+    "parent": "adcc42ab-9882-485e-a3ed-7678f01f66bc"
+  },
+  "work_item_type": "Microsoft.VSTS.WorkItemTypes.UserStory",
+  "states": [
+    {"name": "Ready for Test Planning", "category": "Proposed", "color": "b2b2b2"},
+    {"name": "Generating", "category": "InProgress", "color": "007acc"},
+    {"name": "In Review", "category": "InProgress", "color": "f2cb1d"},
+    {"name": "Revising", "category": "InProgress", "color": "ff9d00"},
+    {"name": "Ready for Development", "category": "Resolved", "color": "339933"}
+  ],
+  "hide_states": ["Active", "Resolved"],
+  "board_columns": ["New", "Ready for Test Planning", "Generating", "In Review", "Revising", "Ready for Development", "Closed"],
+  "fields": [
+    {"name": "Test Plan Version", "ref": "Custom.TestPlanVersion", "type": "integer", "description": "Number of the latest test plan version attached to the story."},
+    {"name": "Critic Blockers Unresolved", "ref": "Custom.CriticBlockersUnresolved", "type": "string", "description": "\"true\" when the latest plan was posted with unresolved critic blockers."},
+    {"name": "Agent Run Id", "ref": "Custom.AgentRunId", "type": "string", "description": "Run ID of the agent run that holds (or last held) the claim."},
+    {"name": "Agent Started At", "ref": "Custom.AgentStartedAt", "type": "dateTime", "description": "When the current or last agent run started."},
+    {"name": "Agent Finished At", "ref": "Custom.AgentFinishedAt", "type": "dateTime", "description": "When the last agent run finished."},
+    {"name": "Failed Attempt Count", "ref": "Custom.FailedAttemptCount", "type": "integer", "description": "Failed agent attempts in the current status window."}
+  ],
+  "rules": [
+    {"name": "Fail Review unassigns the story",
+     "conditions": [{"conditionType": "when", "field": "System.State", "value": "Revising"},
+                    {"conditionType": "whenChanged", "field": "System.State"}],
+     "actions": [{"actionType": "setValueToEmpty", "targetField": "System.AssignedTo"}]}
+  ],
+  "seed_stories": [
+    {"file": "sample-story.md", "tag": "demo-sample"},
+    {"file": "formulary-prescribing.md", "tag": "demo-seed-formulary"},
+    {"file": "on-demand-consult.md", "tag": "demo-seed-on-demand"}
+  ],
+  "service_hooks": ["workitem.created", "workitem.updated"]
+}

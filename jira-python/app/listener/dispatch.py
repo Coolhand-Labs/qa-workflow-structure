@@ -43,24 +43,34 @@ class Context:
         return coord.connect(self.settings.coord_db_url)
 
 
-def handle_change(ctx: Context, ticket_ref: str, status_change, trigger="webhook") -> str:
-    """Returns what happened, for logging and tests."""
+def handle_change(ctx: Context, ticket_ref: str, status_change=None, trigger="webhook") -> str:
+    """Returns what happened, for logging and tests.
+
+    status_change (from the webhook body) is only logged. Whether Pass Review
+    or Fail Review just happened is read from the ticket's status history, so
+    any delivery for the ticket, or the poller, records it, in whatever order
+    deliveries arrive. Each review is recorded once (see coord.record_review).
+    """
     ticket = ctx.jira.get_ticket(ticket_ref)
 
-    if status_change == (IN_REVIEW, PASSED) and ticket.status == PASSED:
-        return record_review(ctx, ticket, "pass")
-    if status_change == (IN_REVIEW, REVISING) and ticket.status == REVISING:
-        # Fail Review: record the outcome, then fall through to start the revise run.
-        record_review(ctx, ticket, "fail")
+    if ticket.status in (PASSED, REVISING):
+        latest = ctx.jira.status_history(ticket.key)[-1]
+        if latest.from_status == IN_REVIEW and latest.to_status == ticket.status:
+            # Pass Review, or Fail Review (which then falls through to start the revise run).
+            recorded = record_review(ctx, ticket, "pass" if ticket.status == PASSED else "fail", latest.at)
+            if ticket.status == PASSED:
+                return recorded
 
     if ticket.status in (READY, GENERATING, REVISING):
         return start_run(ctx, ticket, trigger)
     return "nothing to do"
 
 
-def record_review(ctx: Context, ticket, outcome: str) -> str:
+def record_review(ctx: Context, ticket, outcome: str, window_start) -> str:
     with ctx.connect() as conn:
-        version = coord.record_review(conn, ticket.id, outcome)
+        version = coord.record_review(conn, ticket.id, outcome, window_start)
+    if version is None:
+        return f"{outcome} already recorded"
     log.info(f"review {outcome}", extra={"fields": {"ticket": ticket.key, "version": version}})
     if version is not None:
         # Reporting to Coolhand reads Jira and calls an outside service, so it
