@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The Jira demo's listener, poller and agent in C# (.NET 10, the current long-term support release).
+       Coolhand's C# SDK comes from github.com/Coolhand-Labs/coolhand-csharp at the commit pinned in
+       ../../docker-compose.yml (COOLHAND_CSHARP_REF); the Dockerfile packs it into a local NuGet feed
+       (CoolhandFeed) before this project restores. Nothing of it is vendored here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>QaDemo</RootNamespace>
+    <AssemblyName>QaDemo</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <CoolhandVersion>0.1.0</CoolhandVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.8.0" />
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="CoolhandLabs.Coolhand" Version="$(CoolhandVersion)" />
+    <PackageReference Include="CoolhandLabs.Coolhand.Anthropic" Version="$(CoolhandVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="QaDemo.Tests" />
+  </ItemGroup>
+
+</Project>
