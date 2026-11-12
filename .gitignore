@@ -12,6 +12,15 @@
 # Docker Compose local overrides
 docker-compose.override.yml
 
+# Terraform (ado_terraform/): provider cache, local state (can hold the webhook secret) and
+# variable files. The lock file and terraform.tfvars.example are committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
 # Python
 __pycache__/
 *.py[cod]

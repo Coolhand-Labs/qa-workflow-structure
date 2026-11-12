@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+org_service_url = "https://dev.azure.com/your-org-name"
+
+# Optional: create service hooks that call the listener. Leave empty to skip them.
+# listener_webhook_url    = "https://listener.example.com/webhook/ado"
+# listener_webhook_secret = "change-me"
