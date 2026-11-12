@@ -1,0 +1,166 @@
+# QA test planning demo, Jira + C#. Start everything with `make demo` from this directory.
+# Shared material (../shared, ../generator, ../stories) is mounted read-only, so editing it
+# changes this demo and the others alike. The compose project, ports and volumes are this demo's
+# own (qa-demo-cs; 8280, 8290, 8225), so it runs alongside jira-python/ and azuredevops-java/.
+name: qa-demo-cs
+
+x-coolhand-csharp: &coolhand-csharp
+  # Coolhand's C# SDK, as a build context: github.com/Coolhand-Labs/coolhand-csharp at a pinned
+  # commit. Bump the commit to take a new SDK, or point COOLHAND_CSHARP_SOURCE at a local checkout
+  # (e.g. ../../coolhand-csharp) to try SDK changes before they're pushed.
+  coolhand-csharp: ${COOLHAND_CSHARP_SOURCE:-https://github.com/Coolhand-Labs/coolhand-csharp.git#47f8ef829fe8913a6a9a1d2e76228d29e81d4884}
+
+services:
+  jira-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: jira
+      POSTGRES_PASSWORD: ${JIRA_DB_PASSWORD:-jira-db-demo}
+      POSTGRES_DB: jiradb
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - jira-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jira -d jiradb"]
+      interval: 5s
+      retries: 20
+
+  jira:
+    image: atlassian/jira-software:11.3
+    depends_on:
+      jira-db:
+        condition: service_healthy
+    ports:
+      - "${JIRA_PORT:-8280}:8080"
+    environment:
+      ATL_JDBC_URL: jdbc:postgresql://jira-db:5432/jiradb
+      ATL_JDBC_USER: jira
+      ATL_JDBC_PASSWORD: ${JIRA_DB_PASSWORD:-jira-db-demo}
+      ATL_DB_DRIVER: org.postgresql.Driver
+      ATL_DB_TYPE: postgres72
+      JVM_MINIMUM_MEMORY: 1024m
+      JVM_MAXIMUM_MEMORY: 2048m
+      # Demo-only: let bootstrap log in with a password (Jira 11 otherwise
+      # enforces two-step verification) and skip admin password re-prompts.
+      # Never use these settings outside a local demo.
+      JVM_SUPPORT_RECOMMENDED_ARGS: "-Datlassian.authentication.legacy.mode=true -Djira.websudo.is.disabled=true"
+    volumes:
+      - jira-data:/var/atlassian/application-data/jira
+
+  # Coordination database: claims, runs, failed attempts, plan versions.
+  # Separate from Jira's database so the outage drill can stop it alone.
+  coord-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: coord
+      POSTGRES_PASSWORD: ${COORD_DB_PASSWORD:-coord-db-demo}
+      POSTGRES_DB: coord
+    volumes:
+      - coord-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coord -d coord"]
+      interval: 5s
+      retries: 20
+
+  # Two copies of the listener and poller, to show they never double-run work.
+  listener-app:
+    build:
+      context: app
+      additional_contexts: *coolhand-csharp
+    image: qa-demo-cs-listener-app
+    deploy:
+      replicas: 2   # deploy/load-balancer/nginx.conf lists each copy by name; keep the two in step
+    depends_on:
+      coord-db:
+        condition: service_healthy
+    environment:
+      COORD_DB_URL: postgresql://coord:${COORD_DB_PASSWORD:-coord-db-demo}@coord-db:5432/coord
+      JIRA_URL: http://jira:8080
+      STATE_DIR: /state
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      COOLHAND_API_KEY: ${COOLHAND_API_KEY:-}
+      COOLHAND_SILENT: ${COOLHAND_SILENT:-true}
+      LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
+      AGENT_MODEL: ${AGENT_MODEL:-claude-sonnet-5-5}
+      AGENT_EFFORT: ${AGENT_EFFORT:-high}
+      CLAIM_EXPIRY_SECONDS: ${CLAIM_EXPIRY_SECONDS:-300}  # 5 minutes
+      TIME_BUDGET_SECONDS: ${TIME_BUDGET_SECONDS:-240}    # must stay under the claim expiry
+      MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
+      FAILED_ATTEMPT_LIMIT: ${FAILED_ATTEMPT_LIMIT:-3}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
+      STATE_AGE_SECONDS: ${STATE_AGE_SECONDS:-300}
+      OPS_EMAIL: ${OPS_EMAIL:-ops@example.com}
+      TECHOPS_EMAIL: ${TECHOPS_EMAIL:-techops@example.com}
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+    volumes:
+      - ./.state:/state:ro
+      - ../shared:/srv/shared:ro         # prompts, schemas, migrations: shared with the other demos
+      - ../generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
+    healthcheck:
+      test: ["CMD", "/srv/app/QaDemo", "healthcheck"]
+      interval: 5s
+      retries: 20
+
+  # Load balancer. Jira's webhook points at http://listener:8000.
+  listener:
+    image: nginx:1.27.5-alpine  # 1.27.3 or later, for upstream "resolve"
+    depends_on:
+      listener-app:
+        condition: service_healthy
+    ports:
+      - "${LISTENER_PORT:-8290}:8000"
+    volumes:
+      - ./deploy/load-balancer/nginx.conf:/etc/nginx/nginx.conf:ro
+
+  # Catches the ops and TechOps emails; read them at http://localhost:8225.
+  mail:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "${MAIL_UI_PORT:-8225}:8025"
+
+  # One-shot: configures Jira, then exits. `make demo` runs it.
+  bootstrap:
+    image: python:3.12-slim
+    profiles: ["tools"]
+    depends_on:
+      - jira
+    working_dir: /repo
+    environment:
+      JIRA_URL: http://jira:8080
+      JIRA_BASE_URL: http://localhost:${JIRA_PORT:-8280}
+      LISTENER_WEBHOOK_URL: http://listener:8000/jira/webhook
+      JIRA_ADMIN_PASSWORD: ${JIRA_ADMIN_PASSWORD:-admin-demo}
+      JIRA_AGENT_PASSWORD: ${JIRA_AGENT_PASSWORD:-agent-demo}
+      JIRA_REVIEWER_PASSWORD: ${JIRA_REVIEWER_PASSWORD:-reviewer-demo}
+      JIRA_LICENSE_KEY: ${JIRA_LICENSE_KEY:-}
+      STATE_DIR: /repo/.state
+    volumes:
+      - ./jira:/repo/jira:ro
+      - ../stories:/repo/stories:ro
+      - ./.state:/repo/.state
+    command: ["python", "-u", "/repo/jira/bootstrap/bootstrap.py"]
+
+  # The .NET SDK with Coolhand's packages, the app's dependencies and its sources, for `make test`
+  # (the image's sdk stage; `make test` rebuilds it first, so it has the current sources).
+  dotnet-build:
+    build:
+      context: app
+      target: sdk
+      additional_contexts: *coolhand-csharp
+    image: qa-demo-cs-dotnet-build
+    profiles: ["tools"]
+    working_dir: /build/app
+    environment:
+      QADEMO_ROOT: /srv
+      LLM_MODE: stub
+      COORD_DB_URL: postgresql://coord:${COORD_DB_PASSWORD:-coord-db-demo}@coord-db:5432/coord
+    volumes:
+      - ../shared:/srv/shared:ro
+      - ../generator:/srv/generator:ro
+      - ../stories:/srv/stories:ro
+
+volumes:
+  jira-db-data:
+  jira-data:
+  coord-db-data:

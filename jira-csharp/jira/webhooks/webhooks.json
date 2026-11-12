@@ -1,0 +1,11 @@
+{
+  "_comment": "The one webhook the system needs. Jira calls the listener on every issue change in the QA project; the listener re-reads the ticket and decides what to do. ${LISTENER_WEBHOOK_URL} is filled in by bootstrap.",
+  "webhooks": [
+    {
+      "name": "qa-test-planning-listener",
+      "url": "${LISTENER_WEBHOOK_URL}",
+      "events": ["jira:issue_created", "jira:issue_updated"],
+      "jql": "project = QA"
+    }
+  ]
+}

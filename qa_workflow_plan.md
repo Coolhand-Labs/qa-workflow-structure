@@ -1,8 +1,8 @@
 # QA Test Plan Generation — Jira Workflow Plan
 
-Oct 13, 2026 · @Keith Weinberg · Updated Nov 10, 2026
+Oct 13, 2026 · @Keith Weinberg · Updated Nov 12, 2026
 
-QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top. The same system also runs on Azure DevOps with a Java agent (see Demos).
+QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top. The same system also runs on Azure DevOps with a Java agent, and on Jira with a C# agent (see Demos).
 
 ## Overview
 
@@ -14,22 +14,23 @@ The system has three layers that work together:
 
 ## Demos
 
-Decided Nov 10, 2026: the repository is a master directory holding two demos of the same system.
+Decided Nov 10, 2026: the repository is a master directory holding demos of the same system. A third, `jira-csharp/`, was added Nov 12, 2026.
 
 | Demo | Ticketing system | Listener, poller and agent | Ports |
 | --- | --- | --- | --- |
 | `jira-python/` | Jira Data Center, local in Docker | Python | 8080, 8090, 8025 |
 | `azuredevops-java/` | Azure DevOps Services, in the cloud | Java 25 (Corretto), Coolhand's coolhand-java SDK | 8190, 8125 |
+| `jira-csharp/` | Jira Data Center, local in Docker (its own instance) | C# (.NET 10), Coolhand's coolhand-csharp SDK | 8280, 8290, 8225 |
 
-Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below.
+Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below. The C# demo is the Jira demo with its runtime in C#; see "Jira + C# demo".
 
-- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so both can run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
-- **Shared material is read live by both.** These live once at the top level and are mounted read-only into both demos' containers, so an edit changes both:
+- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`, `qa-demo-cs`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so they can all run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
+- **Shared material is read live by every demo.** These live once at the top level and are mounted read-only into each demo's containers, so an edit changes them all:
   - `shared/agent/`: system prompts, output schemas, the request label, the Coolhand workload, the critic severities.
   - `shared/db/migrations/`: the coordination schema.
   - `generator/` and `stories/`; the seed stories moved from `stories/seed/` to `stories/seed/`.
   - The prompts say "user story", not "Jira user story".
-- **Parity cases keep the two agents the same.** `make parity-cases` in `jira-python/` rebuilds `shared/parity/cases.json` from the Python agent. The cases cover everything that reaches Claude (every request in full stub-model runs), plan assembly and parsing, review rounds, poller alerts and Coolhand feedback. The Java agent's `ParityTest` must match them. Cases about Jira itself (webhook bodies, Jira time formats, the JQL query) don't apply to the Java side. The announcement comment is compared with its markup removed, because Jira markup and Markdown differ.
+- **Parity cases keep the agents the same.** `make parity-cases` in `jira-python/` rebuilds `shared/parity/cases.json` from the Python agent. The cases cover everything that reaches Claude (every request in full stub-model runs), plan assembly and parsing, review rounds, poller alerts and Coolhand feedback. The Java agent's `ParityTest` must match them. Cases about Jira itself (webhook bodies, Jira time formats, the JQL query) don't apply to the Java side. The announcement comment is compared with its markup removed, because Jira markup and Markdown differ. The C# agent's `ParityTests` must match every case exactly, Jira ones included, since that demo also uses Jira.
 
 ## Scope and assumptions
 
@@ -38,7 +39,7 @@ Most of this plan describes the Jira demo, which was built first. The Azure DevO
 - **Writes plans only.** The system generates and revises test plans. It does not run them: creating test actors, executing scenarios and tearing down are described *in* the plan for whoever runs it later, and nothing in this system performs them.
 - **No PHI or PII.** By rule, demo tickets, comments, test actors and data contain no protected health information or personally identifiable information. Every actor is fictional. Telemedicine compliance rules serve only as a source of test scenarios.
 - **People keep PHI and PII out; the system doesn't police it.** Decided by the product owner (Oct 22, 2026). The no-PHI rule is an operating rule for the people writing stories and comments. The agent never flags, rewrites or removes values they give, such as an insurance carrier (for example Aetna) or a member ID, and these go into the plan as written. The fake-data conventions apply only to values the agent makes up and to the demo content we write.
-- **All content is dummy content we create.** Templates, compliance rules, examples and stories are written for this repository (see Demo content). No client materials, skills library or existing agents are used; the repository's own `generator/`, `jira-python/app/agent/` and `azuredevops-java/app/.../agent/` directories are the sample agent areas.
+- **All content is dummy content we create.** Templates, compliance rules, examples and stories are written for this repository (see Demo content). No client materials, skills library or existing agents are used; the repository's own `generator/`, `jira-python/app/agent/`, `azuredevops-java/app/.../agent/` and `jira-csharp/app/QaDemo/Agent/` directories are the sample agent areas.
 - **Coolhand Labs is a third-party product** ([coolhandlabs.com](https://coolhandlabs.com)). We integrate with it and do not build it. It is optional in the demo: without a Coolhand API key, everything else runs and the improvement layer is simply off.
 
 ## Jira statuses
@@ -423,17 +424,17 @@ A throwaway spike, run outside the repository, proved that every piece of Jira s
 
 ### Repository layout
 
-The top-level README is an index of the two demos; each demo's README explains its commands and where its triggers and agent code live.
+The top-level README is an index of the demos; each demo's README explains its commands and where its triggers and agent code live.
 
 ```
 README.md                  index of the demos and what they share
-Makefile                   make test: both demos' tests
+Makefile                   make test: every demo's tests
 qa_workflow_plan.md        this plan
 
-shared/                    read by both demos (mounted read-only)
+shared/                    read by every demo (mounted read-only)
   agent/                   system prompts, output schemas, request label, Coolhand workload, critic severities
   db/migrations/           coordination database schema
-  parity/cases.json        the Python agent's outputs; the Java agent must match them
+  parity/cases.json        the Python agent's outputs; the Java and C# agents must match them
 generator/                 the generator's source material: what Coolhand PRs change (shared)
   templates/               test plan template, test actor templates
   compliance/              telemedicine compliance rules
@@ -456,6 +457,13 @@ azuredevops-java/          the Azure DevOps + Java demo
   app/                     Maven project: listener/, agent/, tickets/ (the interface), ado/ (Azure DevOps)
   deploy/load-balancer/    nginx config for the listener copies
   tests/smoke/, drills/, scripts/
+
+jira-csharp/               the Jira + C# demo
+  Makefile, docker-compose.yml, .env.example, README.md
+  jira/                    as in jira-python/ (a copy): workflow, webhooks, fields, bootstrap (Python)
+  app/                     .NET solution: QaDemo/ (Listener/, Agent/, Jira/), QaDemo.Tests/, Dockerfile
+  deploy/load-balancer/    nginx config for the listener copies
+  tests/smoke/, drills/, scripts/   copies of jira-python's, pointed at this demo's ports
 ```
 
 **The README must cover:**
@@ -556,6 +564,34 @@ Verified on a new organization:
   - `make reset` deleted the hooks, project, process and fields.
   - A fresh `make demo` recreated them under the same name. A project in the recycle bin doesn't block reusing its name.
 
+## Jira + C# demo
+
+Added Nov 12, 2026. `jira-csharp/` is the Jira demo with the listener, poller and agent written in C# (.NET 10, the current long-term support release) instead of Python. It has the same workflow, guarantees and drills.
+
+- **It is a separate instance.** It has its own compose project (`qa-demo-cs`) and its own Jira, databases, `.env` and `.state/`. Its ports are 8280 for Jira, 8290 for the listener and 8225 for mail, so it runs alongside `jira-python/` and `azuredevops-java/`. Two local Jiras need about 12 GB for Docker.
+- **The runtime is C#; the tooling is Python.** The listener, poller and agent are C#: `app/QaDemo/`, with `Listener/`, `Agent/` and `Jira/`. The tools around them are copies of `jira-python/`'s, pointed at this demo's ports and container names, as the Azure DevOps demo does: `jira/` (the workflow files and the bootstrap), the smoke tests, the drills and `metrics.py`.
+- **Ported from the Python runtime, file for file.** The SQL, the log messages and fields, the comments and the Jira calls are the same, so the copied drills and smoke tests work unchanged.
+  - `Py.cs` holds Python's string rules where the output depends on them: whitespace, `splitlines`, code-point slicing and `repr`.
+  - `ParityTests` checks every case in `shared/parity/cases.json` exactly, the Jira-specific ones included.
+- **Claude through Anthropic's C# SDK.** The request body is built as JSON, field for field what the Python runtime sends, and handed to the SDK raw (`MessageCreateParams.FromRawUnchecked`). A test runs it through the real SDK against a fake HTTP server and checks the body, the beta header and how the streamed answer is read.
+- **Coolhand's C# SDK comes from GitHub, not a vendored copy.** coolhand-csharp was written for this demo as a port of coolhand-node 0.18.0 and lives at github.com/Coolhand-Labs/coolhand-csharp.
+  - The Dockerfile takes it as a build context (`COOLHAND_CSHARP_SOURCE` in `docker-compose.yml`, a git URL with a pinned commit). It packs it into a local NuGet feed, and the app depends on its packages by version (`CoolhandLabs.Coolhand`, `CoolhandLabs.Coolhand.Anthropic`).
+  - Taking a new SDK means bumping the commit. Pointing `COOLHAND_CSHARP_SOURCE` at a local checkout tries SDK changes before they're pushed.
+  - The agent's Anthropic client is built through the SDK's Anthropic integration, a `DelegatingHandler` in the Anthropic SDK's handler chain. .NET can't patch every HTTP client in a process the way the Python SDK does, so only that client is monitored, and Jira traffic never is.
+- **Tests run on the new .NET test platform.** The .NET 10 SDK runs xUnit v3 through Microsoft.Testing.Platform (`app/global.json`). `make test` builds the image's SDK stage and runs the tests there, against `coord-db`, so the host needs no .NET.
+- **Every crash is logged.** As in the Java runtime, a run catches every exception, so a crash is logged and recorded as outcome `error`, and its claim stays until it expires. Background work is wrapped so nothing it throws goes unlogged.
+- **Npgsql's GSS probe is off.** By default Npgsql tries to load the Kerberos library to negotiate GSS encryption, and in the .NET runtime image that writes non-JSON error lines into the listener's logs. The connection string turns it off (`GssEncryptionMode=Disable`).
+
+Verified Nov 12, 2026, with the SDK built from GitHub at the pinned commit:
+
+- `make test`: 144 tests, the parity cases and the claim and poller tests included. coolhand-csharp's own suite has 367 tests on .NET 8 and 10.
+- `make smoke-stack`, `make smoke-happy` and `make smoke-revise` with the stub model, and all nine drills.
+- `make smoke-happy` with Sonnet 5.5:
+  - Generating 1.1 seconds after the click, and v1 in review after 86 seconds.
+  - Both Claude calls were captured with their request IDs, and the SDK reported no submission errors.
+  - The Pass Review feedback was accepted with an empty `llm_request_log_id`, the same as the Python demo's first run. Feedback matching still has to be checked in the Coolhand dashboard (see Improvement layer).
+
+
 ## Build stages
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
@@ -580,6 +616,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 9. **README and dry run.** Done. The README has prerequisites, a 10-minute demo script and every command; `make metrics` checks the must-pass success criteria from Jira history and the coordination database. Dry run (Oct 21, 2026), from a fresh clone of the repository into an empty directory on the development machine, following only the README with just `ANTHROPIC_API_KEY` set: `make demo` took 206 seconds with no manual Jira steps and left `QA-1` in Backlog; the demo script on `QA-1` with Sonnet 5.5 moved it to Generating within 5 seconds, posted v1 after 111 seconds and v2 75 seconds after Fail Review (answering the comment with three new scenarios), then Pass Review; `make test` (90), `make smoke-stack` and all eight drills passed; `make metrics` met all must-pass criteria (12 of 12 entries got a run, webhook pickup p95 0.2 seconds, no duplicate work, run p95 110 seconds). Not yet done: the dry run on a separate clean machine, and a first-time reader following the README without help.
 
 10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
+11. **The Jira + C# demo and coolhand-csharp.** Done Nov 12, 2026. `jira-csharp/` was added (see Jira + C# demo), together with coolhand-csharp, Coolhand's C# SDK, ported from coolhand-node and published to Coolhand-Labs/coolhand-csharp.
 
 ## Success criteria
 

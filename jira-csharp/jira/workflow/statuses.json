@@ -1,0 +1,10 @@
+{
+  "_comment": "Statuses the QA workflow needs. Backlog comes with the project template; bootstrap creates the rest. Categories: 2 = To Do, 4 = In Progress, 3 = Done.",
+  "statuses": [
+    {"name": "Ready for Test Planning", "category": 2, "description": "The story is ready for a test plan. The listener picks it up within seconds."},
+    {"name": "Generating", "category": 4, "description": "The agent is writing the test plan."},
+    {"name": "In Review", "category": 4, "description": "The test plan is waiting for review."},
+    {"name": "Revising", "category": 4, "description": "The review failed; the agent is revising the plan from the review comments."},
+    {"name": "Ready for Development", "category": 2, "description": "The test plan passed review."}
+  ]
+}

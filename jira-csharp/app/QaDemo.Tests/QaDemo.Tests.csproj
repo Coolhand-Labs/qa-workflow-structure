@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Unit tests, the parity cases, and claim and poller tests against the coordination database.
+       `make test` runs them in the SDK image with ../../../shared, generator and stories mounted under
+       /srv (QADEMO_ROOT) and COORD_DB_URL pointing at the demo's coord-db. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>QaDemo.Tests</RootNamespace>
+    <!-- xUnit1051: the tests are short and never cancelled. xUnit2000: the parity tests compare against
+         the cases file, which is the expected value even where the C# side is a constant. -->
+    <NoWarn>$(NoWarn);xUnit1051;xUnit2000</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../QaDemo/QaDemo.csproj" />
+  </ItemGroup>
+
+</Project>
