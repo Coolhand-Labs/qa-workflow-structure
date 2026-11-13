@@ -28,7 +28,7 @@ You need:
 - **Tools:** Docker with Compose v2, plus `make`, `git` and the **Azure CLI** (`brew install azure-cli`). The CLI is only for signing in; Terraform, kubectl and the rest run in a tools container.
 - **An Azure subscription** where you have **Contributor** plus **Role Based Access Control Administrator** (or Owner). Terraform creates role assignments, for example letting the agent's identity call Foundry.
   - The region (`AZURE_LOCATION`, default `centralus`) must offer the model as a Global Standard deployment and let your subscription create a small PostgreSQL server. New subscriptions are often refused in eastus2 and eastus.
-  - The region needs vCPU quota for `AKS_NODE_SIZE` (default `Standard_D4s_v4`): 4 vCPUs, or 8 if you count an upgrade's surge node. Check with `az vm list-usage -l <region>`.
+  - The region needs vCPU quota for `AKS_NODE_SIZE` (default `Standard_D4s_v6`): 4 vCPUs, or 8 if you count an upgrade's surge node. Check with `az vm list-usage -l <region>`.
 - **A Jira Cloud site** where you are a site admin. You'll also be the reviewer.
 - **An Atlassian service account** for the agent (below).
 
@@ -76,7 +76,7 @@ It prints the board URL; `make open` opens it. What it created in Jira is record
 
 **Cost while running:**
 
-- **Fixed:** about $140/month for the D4s_v4 node and $13 for PostgreSQL, plus a few dollars for the registry, public IP and Key Vault.
+- **Fixed:** about $140/month for the D4s_v6 node and $13 for PostgreSQL, plus a few dollars for the registry, public IP and Key Vault.
 - **Per use:** model tokens, a few cents per plan with gpt-5.
 - **When stopped:** `make down` stops the node and the database. Storage and the registry keep costing a little.
 

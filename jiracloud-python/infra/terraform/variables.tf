@@ -16,9 +16,9 @@ variable "name" {
 }
 
 variable "node_size" {
-  description = "VM size of the cluster's one node pool (AKS_NODE_SIZE in .env). New subscriptions often have no quota for the newest families; the v4 family is widely available. Upgrades add one surge node, so the family's quota needs twice the vCPUs."
+  description = "VM size of the cluster's one node pool (AKS_NODE_SIZE in .env). It must be offered by AKS in the region and have vCPU quota there (az vm list-usage); new subscriptions often have no DSv5 quota, and AKS refuses v4 sizes in some regions. Upgrades add one surge node, so the family's quota needs twice the vCPUs."
   type        = string
-  default     = "Standard_D4s_v4"
+  default     = "Standard_D4s_v6"
 }
 
 variable "node_count" {

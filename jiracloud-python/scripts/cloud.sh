@@ -9,7 +9,7 @@ STATE_DIR=${STATE_DIR:-$PWD/.state}
 TF="terraform -chdir=infra/terraform"
 export TF_VAR_subscription_id=${AZURE_SUBSCRIPTION_ID:-}
 export TF_VAR_location=${AZURE_LOCATION:-centralus}
-export TF_VAR_node_size=${AKS_NODE_SIZE:-Standard_D4s_v4}
+export TF_VAR_node_size=${AKS_NODE_SIZE:-Standard_D4s_v6}
 export TF_VAR_model_name=${AGENT_MODEL:-gpt-5}
 export TF_VAR_model_version=${AGENT_MODEL_VERSION:-2025-08-07}
 
