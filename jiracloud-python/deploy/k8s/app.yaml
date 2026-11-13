@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qa-demo-config
+  namespace: ${NAMESPACE}
+data:
+  # Entra sign-in: app/coord.py adds a token for the agent's identity as the password.
+  COORD_DB_URL: "host=${POSTGRES_FQDN} port=5432 dbname=coord user=${AGENT_DB_USER} sslmode=require"
+  COORD_DB_AUTH: entra
+  JIRA_API_URL: ${JIRA_API_URL}
+  JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY}
+  FOUNDRY_ENDPOINT: ${FOUNDRY_ENDPOINT}
+  AGENT_MODEL: ${AGENT_MODEL}
+  AGENT_EFFORT: ${AGENT_EFFORT}
+  LLM_MODE: ${LLM_MODE}
+  STATE_DIR: /run/secrets/qa
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  OPS_EMAIL: ops@example.com
+  TECHOPS_EMAIL: techops@example.com
+  CLAIM_EXPIRY_SECONDS: "300"
+  TIME_BUDGET_SECONDS: "240"
+  MAX_ITERATIONS: "3"
+  FAILED_ATTEMPT_LIMIT: "3"
+  POLL_INTERVAL_SECONDS: "60"
+  STATE_AGE_SECONDS: "300"
+---
+# Two copies of the listener and poller, to show they never double-run work.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: listener-app
+  namespace: ${NAMESPACE}
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: listener-app
+  template:
+    metadata:
+      labels:
+        app: listener-app
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: ${SERVICE_ACCOUNT}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: listener
+          image: ${IMAGE}
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: qa-demo-config
+          env:
+            - name: INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          # Ready once it listens. Not tied to /health: a database outage must not take the
+          # copies out of the Service, or Jira's deliveries would fail at the ingress instead
+          # of being accepted and left to the poller (the db-down drill).
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/qa
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: qa-demo-secrets
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: listener
+  namespace: ${NAMESPACE}
+spec:
+  selector:
+    app: listener-app
+  ports:
+    - port: 80
+      targetPort: 8000

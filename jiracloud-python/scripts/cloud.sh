@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Drives Azure and Jira Cloud for the Makefile. Runs inside the tools container
+# (tools/Dockerfile), where the Azure CLI login, Terraform state and kubeconfig all
+# live in .state/. Usage: scripts/cloud.sh <command>; see `make help`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+STATE_DIR=${STATE_DIR:-$PWD/.state}
+TF="terraform -chdir=infra/terraform"
+export TF_VAR_subscription_id=${AZURE_SUBSCRIPTION_ID:-}
+export TF_VAR_location=${AZURE_LOCATION:-eastus2}
+export TF_VAR_model_name=${AGENT_MODEL:-gpt-5}
+export TF_VAR_model_version=${AGENT_MODEL_VERSION:-2025-08-07}
+
+say() { printf '\n==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+require_env() {
+  for name in "$@"; do
+    [ -n "${!name:-}" ] || die "$name isn't set in .env (see .env.example)"
+  done
+}
+
+require_login() {
+  az account show >/dev/null 2>&1 || die "not logged in to Azure: run make login"
+  require_env AZURE_SUBSCRIPTION_ID
+  az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+}
+
+tf_init() {
+  mkdir -p "$STATE_DIR/terraform"
+  $TF init -input=false -upgrade=false -backend-config="path=$STATE_DIR/terraform/terraform.tfstate" >/dev/null
+}
+
+out() { $TF output -raw "$1"; }
+have_outputs() { [ -s "$STATE_DIR/terraform/terraform.tfstate" ] && $TF output -raw aks_name >/dev/null 2>&1; }
+
+# make down stops the cluster and the database; Terraform and kubectl need them running.
+resume() {
+  have_outputs || return 0
+  local rg aks pg
+  rg=$(out resource_group); aks=$(out aks_name); pg=$(out postgres_name)
+  if [ "$(az aks show -g "$rg" -n "$aks" --query powerState.code -o tsv 2>/dev/null)" = "Stopped" ]; then
+    say "Starting the AKS cluster (a few minutes)"
+    az aks start -g "$rg" -n "$aks"
+  fi
+  if [ "$(az postgres flexible-server show -g "$rg" -n "$pg" --query state -o tsv 2>/dev/null)" = "Stopped" ]; then
+    say "Starting the coordination database"
+    az postgres flexible-server start -g "$rg" -n "$pg"
+  fi
+}
+
+credentials() {
+  az aks get-credentials -g "$(out resource_group)" -n "$(out aks_name)" --overwrite-existing --file "$KUBECONFIG" >/dev/null
+  kubelogin convert-kubeconfig -l azurecli --kubeconfig "$KUBECONFIG"
+}
+
+# Key Vault: the Jira service account's token and email, the Coolhand key, and the
+# webhook secret (generated once). New role assignments can take a minute to apply.
+secrets() {
+  local kv; kv=$(out key_vault_name)
+  set_secret() {
+    for _ in $(seq 1 30); do
+      az keyvault secret set --vault-name "$kv" -n "$1" --value "$2" -o none 2>/dev/null && return 0
+      sleep 10
+    done
+    die "couldn't write $1 to Key Vault $kv"
+  }
+  say "Writing the demo's secrets to Key Vault $kv"
+  set_secret jira-agent-token "$JIRA_AGENT_TOKEN"
+  set_secret jira-agent-email "$JIRA_AGENT_EMAIL"
+  set_secret coolhand-api-key "${COOLHAND_API_KEY:-none}"
+  if ! az keyvault secret show --vault-name "$kv" -n webhook-secret -o none 2>/dev/null; then
+    set_secret webhook-secret "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  fi
+}
+
+webhook_secret() { az keyvault secret show --vault-name "$(out key_vault_name)" -n webhook-secret --query value -o tsv; }
+
+build() {
+  say "Building the agent image in Azure Container Registry"
+  ./scripts/build-context.sh >/dev/null
+  local tag image
+  tag=$(date -u +%Y%m%d%H%M%S)
+  image="$(out acr_login_server)/qa-agent:$tag"
+  az acr build -r "$(out acr_name)" -t "qa-agent:$tag" -f app/Dockerfile --platform linux/amd64 "$STATE_DIR/build" -o none
+  echo "$image" > "$STATE_DIR/image"
+  echo "$image"
+}
+
+manifest_env() {
+  export NAMESPACE SERVICE_ACCOUNT AGENT_CLIENT_ID KEY_VAULT_NAME TENANT_ID POSTGRES_FQDN AGENT_DB_USER \
+    JIRA_API_URL JIRA_PROJECT_KEY FOUNDRY_ENDPOINT AGENT_MODEL AGENT_EFFORT LLM_MODE IMAGE DNS_LABEL INGRESS_HOST
+  NAMESPACE=$(out namespace); SERVICE_ACCOUNT=$(out service_account)
+  AGENT_CLIENT_ID=$(out agent_client_id); KEY_VAULT_NAME=$(out key_vault_name); TENANT_ID=$(out tenant_id)
+  POSTGRES_FQDN=$(out postgres_fqdn); AGENT_DB_USER=$(out agent_db_user)
+  FOUNDRY_ENDPOINT=$(out foundry_endpoint); AGENT_MODEL=$(out model_deployment)
+  DNS_LABEL=$(out dns_label); INGRESS_HOST=$(out ingress_host)
+  JIRA_PROJECT_KEY=${JIRA_PROJECT_KEY:-QA}; AGENT_EFFORT=${AGENT_EFFORT:-high}; LLM_MODE=${LLM_MODE:-foundry}
+  JIRA_API_URL=https://api.atlassian.com/ex/jira/$(cd jira/bootstrap && python3 -c 'import cloud_http; print(cloud_http.cloud_id())')
+  IMAGE=$(cat "$STATE_DIR/image")
+}
+
+deploy() {
+  [ -s "$STATE_DIR/image" ] || build >/dev/null
+  manifest_env
+  say "Deploying to AKS ($IMAGE)"
+  python3 scripts/render.py deploy/k8s/namespace.yaml deploy/k8s/secrets.yaml deploy/k8s/app.yaml deploy/k8s/mailpit.yaml \
+    | kubectl apply -f -
+  # The ingress controller and certificate resources need their CRDs, which arrive with the add-ons.
+  for _ in $(seq 1 30); do
+    python3 scripts/render.py deploy/k8s/ingress.yaml | kubectl apply -f - && break
+    sleep 10
+  done
+  kubectl -n "$NAMESPACE" rollout status deployment/listener-app --timeout=600s
+  say "Waiting for the Let's Encrypt certificate for $INGRESS_HOST"
+  kubectl -n "$NAMESPACE" wait certificate/listener-tls --for=condition=Ready --timeout=900s
+  for _ in $(seq 1 60); do
+    curl -fsS "https://$INGRESS_HOST/health" && echo && return 0
+    sleep 5
+  done
+  die "https://$INGRESS_HOST/health isn't answering"
+}
+
+bootstrap() {
+  require_env JIRA_SITE JIRA_ADMIN_EMAIL JIRA_ADMIN_TOKEN JIRA_AGENT_EMAIL JIRA_AGENT_TOKEN
+  say "Configuring Jira Cloud"
+  WEBHOOK_URL="https://$(out ingress_host)/jira/webhook" WEBHOOK_SECRET=$(webhook_secret) \
+    REPO_ROOT=/repo python3 -u jira/bootstrap/bootstrap.py
+}
+
+cmd_login() {
+  az login --use-device-code -o none
+  if [ -n "${AZURE_SUBSCRIPTION_ID:-}" ]; then
+    az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+  fi
+  az account show --query "{subscription: name, id: id, tenant: tenantId}" -o table
+  [ -n "${AZURE_SUBSCRIPTION_ID:-}" ] || echo "Set AZURE_SUBSCRIPTION_ID in .env to the subscription id above (or another of yours)."
+}
+
+cmd_up() {
+  require_env JIRA_SITE JIRA_ADMIN_EMAIL JIRA_ADMIN_TOKEN JIRA_AGENT_EMAIL JIRA_AGENT_TOKEN
+  require_login
+  tf_init
+  resume
+  say "Applying Terraform (the first run takes about 15 minutes)"
+  $TF apply -input=false -auto-approve
+  credentials
+  secrets
+  [ -s "$STATE_DIR/image" ] || build >/dev/null
+  deploy
+  bootstrap
+  say "Ready"
+  echo "Webhook:  https://$(out ingress_host)/jira/webhook"
+  echo "Health:   https://$(out ingress_host)/health"
+  echo "Board:    $(python3 -c 'import json; print(json.load(open("'"$STATE_DIR"'/jira.json"))["board_url"])')"
+  echo "Mail:     make mail, then http://localhost:${MAIL_UI_PORT:-8325}"
+}
+
+cmd_deploy() {
+  require_login; tf_init; credentials
+  build >/dev/null
+  deploy
+}
+
+cmd_bootstrap() { require_login; tf_init; bootstrap; }
+
+cmd_down() {
+  require_login; tf_init
+  have_outputs || { echo "Nothing deployed."; return 0; }
+  python3 jira/bootstrap/pause.py || echo "(couldn't pause the Jira webhook; continuing)"
+  local rg; rg=$(out resource_group)
+  credentials
+  kubectl -n "$(out namespace)" scale deployment/listener-app --replicas=0 || true
+  say "Stopping the AKS cluster and the database (everything is kept; make demo resumes)"
+  az aks stop -g "$rg" -n "$(out aks_name)" || true
+  az postgres flexible-server stop -g "$rg" -n "$(out postgres_name)" || true
+}
+
+cmd_reset() {
+  require_login; tf_init
+  python3 jira/bootstrap/destroy.py || echo "(Jira cleanup incomplete; see above)"
+  if have_outputs; then
+    # The cluster goes with everything else, cert-manager with it; Helm needn't reach a stopped cluster.
+    $TF state rm helm_release.cert_manager >/dev/null 2>&1 || true
+    say "Destroying the Azure resources (about 10 minutes)"
+    $TF destroy -input=false -auto-approve
+  fi
+}
+
+cmd_kubectl() { require_login; tf_init; credentials; kubectl -n "$(out namespace)" "$@"; }
+
+cmd_mail() {
+  require_login; tf_init; credentials
+  echo "Mail: http://localhost:${MAIL_UI_PORT:-8325}  (Ctrl-C to stop)"
+  kubectl -n "$(out namespace)" port-forward --address 0.0.0.0 svc/mailpit "${MAIL_UI_PORT:-8325}:8025"
+}
+
+cmd_story() {
+  [ -n "${1:-}" ] || die "usage: make story FILE=stories/<name>.md"
+  REPO_ROOT=/repo python3 -u jira/bootstrap/create_story.py "/repo/$1"
+}
+
+cmd_outputs() { tf_init; $TF output -json; }
+
+command=${1:-}; shift || true
+case "$command" in
+  login|up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl) "cmd_$command" "$@" ;;
+  *) die "unknown command '$command'" ;;
+esac

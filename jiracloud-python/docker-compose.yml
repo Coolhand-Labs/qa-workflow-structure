@@ -1,0 +1,49 @@
+# Local only: the demo itself runs in Azure (infra/terraform, deploy/k8s). Compose
+# runs the tools that drive Azure and Jira Cloud, and `make test`'s database.
+name: qa-demo-jc
+
+services:
+  # The Azure CLI, Terraform, kubectl/kubelogin and Python (tools/Dockerfile).
+  # The repository is mounted so the scripts see ../shared, ../generator and
+  # ../stories; every login, state file and kubeconfig stays in .state/.
+  tools:
+    build: tools
+    image: qa-demo-jc-tools
+    profiles: ["tools"]
+    working_dir: /repo/jiracloud-python
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AZURE_CONFIG_DIR: /repo/jiracloud-python/.state/azure
+      KUBECONFIG: /repo/jiracloud-python/.state/kubeconfig
+      TF_DATA_DIR: /repo/jiracloud-python/.state/terraform/data
+      STATE_DIR: /repo/jiracloud-python/.state
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ..:/repo
+
+  # make test: the coordination database the integration tests need.
+  coord-db:
+    image: postgres:16
+    profiles: ["test"]
+    environment:
+      POSTGRES_USER: coord
+      POSTGRES_PASSWORD: coord-db-test
+      POSTGRES_DB: coord
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coord -d coord"]
+      interval: 2s
+      retries: 30
+
+  # make test: the agent's image, built from the same context as the one in Azure.
+  agent:
+    build:
+      context: .state/build
+      dockerfile: app/Dockerfile
+    image: qa-demo-jc-agent
+    profiles: ["test"]
+    environment:
+      COORD_DB_URL: postgresql://coord:coord-db-test@coord-db:5432/coord
+      LLM_MODE: stub
+      STATE_DIR: /tmp/state

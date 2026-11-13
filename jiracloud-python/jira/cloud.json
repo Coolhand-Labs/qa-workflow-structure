@@ -1,0 +1,49 @@
+{
+  "_comment": "What jira/bootstrap/bootstrap.py creates on the Jira Cloud site. The same workflow as jira-python's (jira/workflow/qa-test-planning.xml there): four statuses between Backlog and Ready for Development, and six transitions named as Title Case verbs. Status categories are TODO, IN_PROGRESS and DONE.",
+  "project": {
+    "name": "QA Test Planning",
+    "template": "com.pyxis.greenhopper.jira:gh-simplified-kanban-classic",
+    "issue_type": "Story"
+  },
+  "statuses": [
+    {"name": "Backlog", "category": "TODO", "description": "Not ready for test planning yet."},
+    {"name": "Ready for Test Planning", "category": "TODO", "description": "The story is ready for a test plan. The listener picks it up within seconds."},
+    {"name": "Generating", "category": "IN_PROGRESS", "description": "The agent is writing the test plan."},
+    {"name": "In Review", "category": "IN_PROGRESS", "description": "The test plan is waiting for review."},
+    {"name": "Revising", "category": "IN_PROGRESS", "description": "The review failed; the agent is revising the plan from the review comments."},
+    {"name": "Ready for Development", "category": "DONE", "description": "The test plan passed review."}
+  ],
+  "workflow": {
+    "name": "QA Test Planning (Cloud demo)",
+    "description": "QA test planning: stories move from Backlog through generation and review to Ready for Development.",
+    "initial": "Backlog",
+    "transitions": [
+      {"id": "11", "name": "Start Test Planning", "from": "Backlog", "to": "Ready for Test Planning", "unassign": true,
+       "description": "Manual: the story is refined and ready for a test plan."},
+      {"id": "21", "name": "Begin Generation", "from": "Ready for Test Planning", "to": "Generating",
+       "description": "Automatic: the listener runs this after claiming the ticket."},
+      {"id": "31", "name": "Submit for Review", "from": "Generating", "to": "In Review",
+       "description": "Automatic: the agent runs this after posting plan version 1."},
+      {"id": "41", "name": "Pass Review", "from": "In Review", "to": "Ready for Development", "reviewers_only": true,
+       "description": "Manual: the reviewer approves the test plan."},
+      {"id": "51", "name": "Fail Review", "from": "In Review", "to": "Revising", "reviewers_only": true, "unassign": true, "screen": true,
+       "description": "Manual: the reviewer rejects the test plan and explains why in a comment."},
+      {"id": "61", "name": "Resubmit for Review", "from": "Revising", "to": "In Review",
+       "description": "Automatic: the agent runs this after posting a revised plan version."}
+    ]
+  },
+  "roles": {
+    "reviewers": {"name": "Reviewers", "description": "May pass or fail test plans (QA test planning demo)."},
+    "agent_role": "Administrators"
+  },
+  "fail_review_screen": "QA: Fail Review Screen",
+  "webhook": {
+    "name": "QA test planning listener (AKS)",
+    "events": ["jira:issue_created", "jira:issue_updated"]
+  },
+  "seed_stories": [
+    ["sample-story.md", "demo-sample"],
+    ["formulary-prescribing.md", "demo-seed-formulary"],
+    ["on-demand-consult.md", "demo-seed-on-demand"]
+  ]
+}
