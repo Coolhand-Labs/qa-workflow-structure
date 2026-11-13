@@ -162,6 +162,21 @@ cmd_deploy() {
 
 cmd_bootstrap() { require_login; tf_init; bootstrap; }
 
+# What make demo's Terraform step would change, without changing anything. Before the
+# first make demo it lists everything that would be created.
+cmd_plan() {
+  require_login; tf_init
+  local refresh=true
+  if have_outputs && [ "$(az aks show -g "$(out resource_group)" -n "$(out aks_name)" \
+      --query powerState.code -o tsv 2>/dev/null)" = "Stopped" ]; then
+    # Terraform can't read cert-manager's Helm release from a stopped cluster.
+    echo "The cluster is stopped (make down), so this compares against the last recorded state" \
+         "instead of reading the live resources. make demo starts it first."
+    refresh=false
+  fi
+  $TF plan -input=false -refresh=$refresh
+}
+
 cmd_down() {
   require_login; tf_init
   have_outputs || { echo "Nothing deployed."; return 0; }
@@ -212,6 +227,6 @@ cmd_run() {
 
 command=${1:-}; shift || true
 case "$command" in
-  up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl|run) "cmd_$command" "$@" ;;
+  up|plan|deploy|bootstrap|down|reset|mail|story|outputs|kubectl|run) "cmd_$command" "$@" ;;
   *) die "unknown command '$command'" ;;
 esac

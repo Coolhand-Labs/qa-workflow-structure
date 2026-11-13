@@ -99,6 +99,7 @@ Approximate centralus list prices, per month of running all the time (Azure bill
 | --- | --- |
 | `make login` | Sign in to Azure in your browser (the tools container reuses this login) |
 | `make demo` | Create or resume everything: Azure, the agent in AKS, Jira Cloud. Safe to run again. |
+| `make plan` | Show what `make demo`'s Terraform step would create or change in Azure, without changing anything. Before the first `make demo` it lists everything; afterwards, only differences. |
 | `make deploy` | Rebuild the agent's image and roll it out. Needed after changing `app/`, `../shared/` or `../generator/`, because they're baked into the image. |
 | `make open` | Open the Jira board in your browser |
 | `make mail` | Show the ops and TechOps emails at <http://localhost:8325>, forwarded from mailpit in the cluster |

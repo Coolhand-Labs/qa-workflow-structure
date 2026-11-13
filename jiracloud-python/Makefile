@@ -1,4 +1,4 @@
-.PHONY: help login demo deploy bootstrap open mail down reset story logs agent-logs test tools \
+.PHONY: help login demo plan deploy bootstrap open mail down reset story logs agent-logs test tools \
 	smoke-jira smoke-stack smoke-happy smoke-revise smoke-redundancy drills metrics
 
 COMPOSE := docker compose
@@ -24,6 +24,12 @@ demo: .env tools
 		grep -q "^$$v=.\+" .env || { echo "Set $$v in .env first (see .env.example)."; exit 1; }; done
 	@mkdir -p .state
 	$(TOOLS) up
+
+## plan: show what make demo's Terraform step would create or change in Azure, without changing anything
+plan: .env tools
+	@grep -q '^AZURE_SUBSCRIPTION_ID=.\+' .env || { echo "Set AZURE_SUBSCRIPTION_ID in .env (make login lists yours)."; exit 1; }
+	@mkdir -p .state
+	$(TOOLS) plan
 
 ## deploy: rebuild the agent's image (picks up changes to app/, shared/ and generator/) and roll it out
 deploy: tools
