@@ -8,10 +8,14 @@ TOOLS := $(COMPOSE) run --rm tools ./scripts/cloud.sh
 help:
 	@grep -E '^## ' Makefile | sed 's/^## /  make /'
 
-## login: sign in to Azure (device code); the login is kept in .state/azure
-login: .env tools
-	@mkdir -p .state
-	$(COMPOSE) run --rm tools ./scripts/cloud.sh login
+## login: sign in to Azure in your browser (needs the Azure CLI here: brew install azure-cli)
+login: .env
+	@command -v az >/dev/null || { echo "Install the Azure CLI first: brew install azure-cli"; exit 1; }
+	az login --only-show-errors -o none
+	@sub=$$(grep -s '^AZURE_SUBSCRIPTION_ID=' .env | cut -d= -f2-); \
+	if [ -n "$$sub" ]; then az account set --subscription "$$sub"; fi; \
+	az account show --query "{subscription: name, id: id, tenant: tenantId}" -o table; \
+	[ -n "$$sub" ] || echo "Set AZURE_SUBSCRIPTION_ID in .env to the subscription id above (or another of yours)."
 
 ## demo: create or resume everything: Azure (Terraform), the agent in AKS, Jira Cloud (safe to run again)
 demo: .env tools

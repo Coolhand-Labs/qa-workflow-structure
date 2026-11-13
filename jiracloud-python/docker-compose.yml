@@ -5,7 +5,9 @@ name: qa-demo-jc
 services:
   # The Azure CLI, Terraform, kubectl/kubelogin and Python (tools/Dockerfile).
   # The repository is mounted so the scripts see ../shared, ../generator and
-  # ../stories; every login, state file and kubeconfig stays in .state/.
+  # ../stories. The Azure login is yours, from `az login` on this machine
+  # (make login): ~/.azure is mounted, since many tenants block the device-code
+  # sign-in a container would need. State and the kubeconfig stay in .state/.
   tools:
     build: tools
     image: qa-demo-jc-tools
@@ -15,13 +17,14 @@ services:
       - path: .env
         required: false
     environment:
-      AZURE_CONFIG_DIR: /repo/jiracloud-python/.state/azure
+      AZURE_CONFIG_DIR: /azure
       KUBECONFIG: /repo/jiracloud-python/.state/kubeconfig
       TF_DATA_DIR: /repo/jiracloud-python/.state/terraform/data
       STATE_DIR: /repo/jiracloud-python/.state
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ..:/repo
+      - ${HOME}/.azure:/azure
 
   # make test: the coordination database the integration tests need.
   coord-db:

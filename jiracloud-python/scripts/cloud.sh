@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drives Azure and Jira Cloud for the Makefile. Runs inside the tools container
-# (tools/Dockerfile), where the Azure CLI login, Terraform state and kubeconfig all
-# live in .state/. Usage: scripts/cloud.sh <command>; see `make help`.
+# (tools/Dockerfile), with your Azure CLI login from this machine (make login) and
+# the Terraform state and kubeconfig in .state/. Usage: scripts/cloud.sh <command>; see `make help`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -129,15 +129,6 @@ bootstrap() {
     REPO_ROOT=/repo python3 -u jira/bootstrap/bootstrap.py
 }
 
-cmd_login() {
-  az login --use-device-code -o none
-  if [ -n "${AZURE_SUBSCRIPTION_ID:-}" ]; then
-    az account set --subscription "$AZURE_SUBSCRIPTION_ID"
-  fi
-  az account show --query "{subscription: name, id: id, tenant: tenantId}" -o table
-  [ -n "${AZURE_SUBSCRIPTION_ID:-}" ] || echo "Set AZURE_SUBSCRIPTION_ID in .env to the subscription id above (or another of yours)."
-}
-
 cmd_up() {
   require_env JIRA_SITE JIRA_ADMIN_EMAIL JIRA_ADMIN_TOKEN JIRA_AGENT_EMAIL JIRA_AGENT_TOKEN
   require_login
@@ -205,6 +196,6 @@ cmd_outputs() { tf_init; $TF output -json; }
 
 command=${1:-}; shift || true
 case "$command" in
-  login|up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl) "cmd_$command" "$@" ;;
+  up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl) "cmd_$command" "$@" ;;
   *) die "unknown command '$command'" ;;
 esac
