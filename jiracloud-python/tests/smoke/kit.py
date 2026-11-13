@@ -95,14 +95,19 @@ reviewer = Jira(cloud_http.site_url(), _env("JIRA_ADMIN_EMAIL"), _env("JIRA_ADMI
 agent = Jira(gateway_url(cloud_http.cloud_id()), _env("JIRA_AGENT_EMAIL"), _env("JIRA_AGENT_TOKEN"), timeout=60)
 
 
-def new_story(file="stories/01-cancel-visit.md", marker=None):
+# smoke-jira walks its story through the workflow by hand, with the listener off, so no run
+# is meant to happen; metrics leaves stories with this label out.
+WALKTHROUGH_LABEL = "smoke-jira-walkthrough"
+
+
+def new_story(file="stories/01-cancel-visit.md", marker=None, labels=("smoke-test",)):
     """A story in Backlog, created by you as a person would. Returns (key, id)."""
     summary, description = read_story(REPO / file)
     if marker:
         description += f"\n\n{marker}"
     status, issue = reviewer.call("POST", "/rest/api/2/issue", {"fields": {
         "project": {"key": PROJECT_KEY}, "issuetype": {"name": "Story"},
-        "summary": summary, "description": description, "labels": ["smoke-test"]}})
+        "summary": summary, "description": description, "labels": list(labels)}})
     if status != 201:
         raise SystemExit(f"couldn't create a story: {status} {issue}")
     print(f"      story {issue['key']}" + (f" ({marker})" if marker else ""), flush=True)

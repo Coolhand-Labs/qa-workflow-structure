@@ -12,7 +12,7 @@ back to two at the end, even if a check fails). Checks:
 Signed deliveries reaching the listener are smoke-stack's job.
 """
 
-from kit import (INGRESS_HOST, PROJECT_KEY, agent, check, cloud_http, finish, kubectl, new_story, reviewer,
+from kit import (INGRESS_HOST, PROJECT_KEY, WALKTHROUGH_LABEL, agent, check, cloud_http, finish, kubectl, new_story, reviewer,
                  wait_for_copies)
 
 SEEDS = ("demo-sample", "demo-seed-formulary", "demo-seed-on-demand")
@@ -46,7 +46,7 @@ def main():
 
 
 def walk():
-    key, _ = new_story()
+    key, _ = new_story(labels=("smoke-test", WALKTHROUGH_LABEL))
     steps = [
         lambda: check(reviewer.do(key, "Start Test Planning"), "reviewer: Start Test Planning"),
         lambda: check(agent.do(key, "Begin Generation"), "agent: Begin Generation"),

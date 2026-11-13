@@ -24,7 +24,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests" / "smoke"))
-from kit import PROJECT_KEY, agent, sql  # noqa: E402
+from kit import PROJECT_KEY, WALKTHROUGH_LABEL, agent, sql  # noqa: E402
 
 WATCHED = ("Ready for Test Planning", "Revising")
 POSTED = ("posted", "posted_with_blockers", "asked_for_feedback")
@@ -62,7 +62,8 @@ def status_entries():
     ticket_id -> [(at, to_status, left_at)], and ticket_id -> [times a person assigned someone]."""
     me = agent.username()
     entries, assigned_by_people = {}, {}
-    for issue in agent.search(f"project = {PROJECT_KEY} ORDER BY created ASC", fields=("status", "created")):
+    for issue in agent.search(f"project = {PROJECT_KEY} AND (labels IS EMPTY OR labels != {WALKTHROUGH_LABEL}) "
+                              f"ORDER BY created ASC", fields=("status", "created")):
         histories = changelog(issue["id"])
         changes = [(parse(h["created"]), item["toString"])
                    for h in histories for item in h["items"] if item["field"] == "status"]
