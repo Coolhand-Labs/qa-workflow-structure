@@ -4,7 +4,12 @@
 
   1. Check both logins: the admin (you, also the reviewer) and the agent (a
      service account), and find their accountIds.
-  2. Create the project (company-managed, unassigned by default).
+  2. Create the project (company-managed, unassigned by default) with its own
+     issue screen, screen scheme and issue type screen scheme, so the demo's
+     fields never land on the site's shared Default Screen. Jira's software
+     project templates fail through the REST API on some sites (an asynchronous
+     task that ends FAILED, leaving half-made schemes), so the project is made
+     from schemes instead, and its Kanban board from a saved filter.
   3. Create the statuses and the workflow (jira/cloud.json), with Pass Review
      and Fail Review restricted to the Reviewers role, a comment screen on Fail
      Review, and the ticket unassigned on entering Ready for Test Planning or
@@ -78,15 +83,74 @@ def ensure_project(admin, lead, state):
         if err.status != 404:
             raise
     cfg = CONFIG["project"]
+    itss_id = ensure_issue_screens(admin, state)
     created = admin.post("/rest/api/3/project", {
         "key": PROJECT_KEY, "name": cfg["name"], "projectTypeKey": "software",
-        "projectTemplateKey": cfg["template"], "leadAccountId": lead, "assigneeType": "UNASSIGNED",
+        "leadAccountId": lead, "assigneeType": "UNASSIGNED",
         "description": "Generated QA test plans from user stories (fictional demo content).",
+        "issueTypeScheme": 10000,                    # the site's Default Issue Type Scheme: every type, Story included
+        "issueTypeScreenScheme": int(itss_id),
+        "permissionScheme": default_permission_scheme(admin),
     })
     state["project_id"] = str(created["id"])
     save_state(state)
     log(f"Created project {PROJECT_KEY}.")
     return admin.get(f"/rest/api/3/project/{PROJECT_KEY}")
+
+
+def default_permission_scheme(admin):
+    schemes = admin.get("/rest/api/3/permissionscheme")["permissionSchemes"]
+    return next((s["id"] for s in schemes if s["name"] == "Default software scheme"), 0)
+
+
+def ensure_issue_screens(admin, state):
+    """The project's own issue screen (system fields; the custom fields are added later),
+    in its own screen scheme and issue type screen scheme. Returns the latter's id."""
+    names = CONFIG["issue_screens"]
+    if not state.get("issue_screen_id"):
+        screen = admin.post("/rest/api/3/screens", {"name": names["screen"],
+                                                   "description": "The demo project's create, edit and view screen."})
+        state["issue_screen_id"] = str(screen["id"])
+        save_state(state)
+        tab = admin.get(f"/rest/api/3/screens/{screen['id']}/tabs")[0]["id"]
+        for field in CONFIG["issue_screens"]["system_fields"]:
+            admin.post(f"/rest/api/3/screens/{screen['id']}/tabs/{tab}/fields", {"fieldId": field})
+        log(f"Created screen {names['screen']}.")
+    if not state.get("screen_scheme_id"):
+        scheme = admin.post("/rest/api/3/screenscheme", {"name": names["screen_scheme"],
+                                                         "screens": {"default": int(state["issue_screen_id"])}})
+        state["screen_scheme_id"] = str(scheme["id"])
+        save_state(state)
+    if not state.get("issue_type_screen_scheme_id"):
+        # Adopt one a crashed run made before it could record it.
+        found = admin.get("/rest/api/3/issuetypescreenscheme?" + _q(queryString=names["issue_type_screen_scheme"]))
+        itss = next((i for i in found.get("values", []) if i["name"] == names["issue_type_screen_scheme"]), None)
+        if itss is None:
+            itss = admin.post("/rest/api/3/issuetypescreenscheme", {
+                "name": names["issue_type_screen_scheme"],
+                "issueTypeMappings": [{"issueTypeId": "default", "screenSchemeId": state["screen_scheme_id"]}]})
+        state["issue_type_screen_scheme_id"] = str(itss.get("id") or itss.get("issueTypeScreenSchemeId"))
+        save_state(state)
+    return state["issue_type_screen_scheme_id"]
+
+
+def ensure_board(admin, state, project_id):
+    """A Kanban board over the project's issues: a saved filter shared with the project, and the board."""
+    if not state.get("filter_id"):
+        found = admin.post("/rest/api/3/filter", {
+            "name": f"{CONFIG['project']['name']} ({PROJECT_KEY}) board",
+            "jql": f"project = {PROJECT_KEY} ORDER BY Rank ASC",
+            "sharePermissions": [{"type": "project", "project": {"id": project_id}}]})
+        state["filter_id"] = str(found["id"])
+        save_state(state)
+    if not state.get("board_id"):
+        board = admin.post("/rest/agile/1.0/board", {
+            "name": CONFIG["project"]["name"], "type": "kanban", "filterId": int(state["filter_id"]),
+            "location": {"type": "project", "projectKeyOrId": PROJECT_KEY}})
+        state["board_id"] = str(board["id"])
+        save_state(state)
+        log("Created the Kanban board.")
+    return f"{site_url()}/jira/software/c/projects/{PROJECT_KEY}/boards/{state['board_id']}"
 
 
 # -- 3. Statuses, workflow, scheme ---------------------------------------------
@@ -362,7 +426,7 @@ def main():
     ensure_role_members(admin, project_id, reviewers_role_id, admin_id, agent_id)
     ensure_webhook(admin, state, webhook_url, secret)
     stories = ensure_seed_stories(admin, CONFIG["project"]["issue_type"])
-    state["board_url"] = f"{site_url()}/jira/software/c/projects/{PROJECT_KEY}/boards"
+    state["board_url"] = ensure_board(admin, state, project_id)
     state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save_state(state)
 

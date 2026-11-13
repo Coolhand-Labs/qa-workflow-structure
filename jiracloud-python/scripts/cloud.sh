@@ -117,7 +117,8 @@ deploy() {
   say "Waiting for the Let's Encrypt certificate for $INGRESS_HOST"
   kubectl -n "$NAMESPACE" wait certificate/listener-tls --for=condition=Ready --timeout=900s
   for _ in $(seq 1 60); do
-    curl -fsS "https://$INGRESS_HOST/health" && echo && return 0
+    # Until nginx loads the new certificate it serves a self-signed one, so the first tries can fail.
+    curl -fsS "https://$INGRESS_HOST/health" 2>/dev/null && echo && return 0
     sleep 5
   done
   die "https://$INGRESS_HOST/health isn't answering"
