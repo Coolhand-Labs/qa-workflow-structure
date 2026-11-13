@@ -687,6 +687,33 @@ What changes from the local demos:
 - **Redundancy:** "one copy down" scales the Deployment to one copy, and duplicate deliveries go straight to each pod through port-forwards.
 - **smoke-jira:** has no stub listener. It scales the listener to zero while it walks a story through the workflow, and checks the webhook's configuration instead of its deliveries. smoke-stack checks real deliveries.
 
+### Verified (Nov 13, 2026)
+
+The system ran against a pay-as-you-go subscription (centralus) and the coolhandlabs Jira Cloud site.
+
+- **Tests:** `make test` passes, 144 tests, including the shared parity cases and a fake Foundry endpoint driven by the real OpenAI SDK.
+- **Setup:** `make demo` builds everything from nothing in about 20 minutes, once the region and node size suit the subscription (see Hosting). `smoke-jira` and `smoke-stack` pass.
+- **No keys:** the Foundry account reports `disableLocalAuth=true`, Azure refuses to list its keys, and a call with a made-up key gets 401. The pods call it with their managed identity.
+- **`smoke-happy` with gpt-5** (reasoning effort high):
+  - Generating 3.6 seconds after the click, and v1 in review after 158 seconds.
+  - The generate call used about 8,000 input and 6,900 output tokens, the critic call about 8,800 and 5,100. Their prompt-cache reads were 0: each call type has its own `prompt_cache_key`, so caching only helps a second call of the same type.
+  - Foundry's `x-request-id` was stored, and Coolhand accepted the review feedback, with an empty `llm_request_log_id` as in the other demos' first runs.
+- **`smoke-revise` with gpt-5:**
+  - v2 arrived 178 seconds after Fail Review and answered both review comments.
+  - Fail Review with no comments got a question back.
+  - That run showed the reviewer named by account ID in the announcement. Comment authors now use the display name in the prompt and the announcement; Data Center comments have none, so they keep the username.
+- **Drills:** all nine pass in the cluster, on the first run.
+  - The duplicate drill: one run from 11 deliveries, and with one copy scaled away, the survivor took the webhook within 3.4 seconds.
+  - kill-run: a force-deleted pod's claim expired, and the poller's run on the replacement pod posted.
+  - webhooks-off: the poller picked the story up 9 seconds after the click.
+  - db-down: the poller recovered the story 12 seconds after the database block was lifted.
+- **Metrics:** every must-pass criterion is met.
+  - 12 of 12 entries got a run, after leaving out smoke-jira's hand-walked story.
+  - Webhook pickup p95 was 1.9 seconds.
+  - No duplicate work.
+  - Run p95 was 156 seconds.
+- **Pause and resume:** `make down` paused the webhook and stopped the cluster and the database. `make demo` started them, found nothing to change in Terraform, redeployed and turned the webhook back on, and `smoke-stack` passed again.
+
 ## Build stages
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
@@ -712,7 +739,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 
 10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
 11. **The Jira + C# demo and coolhand-csharp.** Done Nov 12, 2026. `jira-csharp/` was added (see Jira + C# demo), together with coolhand-csharp, Coolhand's C# SDK, ported from coolhand-node and published to Coolhand-Labs/coolhand-csharp.
-12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes (143 tests). Against Azure and the coolhandlabs Jira Cloud site, `make demo` sets everything up, and `smoke-jira` and `smoke-stack` pass. The end-to-end smoke tests and drills are next.
+12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes (143 tests). Against Azure and the coolhandlabs Jira Cloud site: the smoke tests (including gpt-5 runs), all nine drills and the metrics pass (see Verified). `make down` then `make demo` resumes it. Still to check: `make reset`, which deletes the resource group and the Jira project (not run, because the demo is in use).
 
 ## Success criteria
 
