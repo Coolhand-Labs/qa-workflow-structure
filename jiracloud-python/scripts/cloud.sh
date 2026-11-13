@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 STATE_DIR=${STATE_DIR:-$PWD/.state}
 TF="terraform -chdir=infra/terraform"
 export TF_VAR_subscription_id=${AZURE_SUBSCRIPTION_ID:-}
-export TF_VAR_location=${AZURE_LOCATION:-eastus2}
+export TF_VAR_location=${AZURE_LOCATION:-centralus}
+export TF_VAR_node_size=${AKS_NODE_SIZE:-Standard_D4s_v4}
 export TF_VAR_model_name=${AGENT_MODEL:-gpt-5}
 export TF_VAR_model_version=${AGENT_MODEL_VERSION:-2025-08-07}
 
@@ -194,8 +195,19 @@ cmd_story() {
 
 cmd_outputs() { tf_init; $TF output -json; }
 
+# The smoke tests, drills and metrics: a Python script with the cluster signed in and the
+# demo's names exported (tests/smoke/kit.py reads them).
+cmd_run() {
+  require_login; tf_init
+  have_outputs || die "nothing deployed yet: run make demo"
+  credentials
+  export NAMESPACE INGRESS_HOST KEY_VAULT_NAME
+  NAMESPACE=$(out namespace); INGRESS_HOST=$(out ingress_host); KEY_VAULT_NAME=$(out key_vault_name)
+  python3 -u "$@"
+}
+
 command=${1:-}; shift || true
 case "$command" in
-  up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl) "cmd_$command" "$@" ;;
+  up|deploy|bootstrap|down|reset|mail|story|outputs|kubectl|run) "cmd_$command" "$@" ;;
   *) die "unknown command '$command'" ;;
 esac

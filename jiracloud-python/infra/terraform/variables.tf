@@ -4,9 +4,9 @@ variable "subscription_id" {
 }
 
 variable "location" {
-  description = "Azure region. It must offer the model below as a Global Standard deployment."
+  description = "Azure region. It must offer the model below as a Global Standard deployment, and let the subscription create a Burstable PostgreSQL server (eastus2 and eastus often don't)."
   type        = string
-  default     = "eastus2"
+  default     = "centralus"
 }
 
 variable "name" {
@@ -16,9 +16,9 @@ variable "name" {
 }
 
 variable "node_size" {
-  description = "VM size of the cluster's one node pool."
+  description = "VM size of the cluster's one node pool (AKS_NODE_SIZE in .env). New subscriptions often have no quota for the newest families; the v4 family is widely available. Upgrades add one surge node, so the family's quota needs twice the vCPUs."
   type        = string
-  default     = "Standard_D4s_v5"
+  default     = "Standard_D4s_v4"
 }
 
 variable "node_count" {

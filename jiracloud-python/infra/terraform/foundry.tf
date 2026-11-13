@@ -24,6 +24,8 @@ resource "azapi_resource" "foundry_project" {
   name      = "qa-test-planning"
   parent_id = azurerm_cognitive_account.foundry.id
   location  = azurerm_resource_group.demo.location
+  # The account takes one change at a time: creating both at once fails with 409 RequestConflict.
+  depends_on = [azurerm_cognitive_deployment.model]
 
   identity {
     type = "SystemAssigned"

@@ -74,35 +74,35 @@ test:
 		--entrypoint sh agent -c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"
 
 ## smoke-jira: check the Jira Cloud setup: logins, project, workflow, roles, webhook
-smoke-jira:
-	python3 tests/smoke/jira_smoke.py
+smoke-jira: tools
+	$(TOOLS) run tests/smoke/jira_smoke.py
 
 ## smoke-stack: check the running stack: both listener copies, the schema, signed webhooks through the ingress
-smoke-stack:
-	python3 tests/smoke/stack_smoke.py
+smoke-stack: tools
+	$(TOOLS) run tests/smoke/stack_smoke.py
 
 ## smoke-happy: story -> plan v1 -> In Review -> Pass Review, end to end (STORY_FILE=... to pick a story)
-smoke-happy:
-	python3 tests/smoke/happy_path.py
+smoke-happy: tools
+	$(COMPOSE) run --rm -e STORY_FILE tools ./scripts/cloud.sh run tests/smoke/happy_path.py
 
 ## smoke-revise: Fail Review with comments -> v2, Fail Review with none -> asks, then Pass Review
-smoke-revise:
-	python3 tests/smoke/revision_path.py
+smoke-revise: tools
+	$(TOOLS) run tests/smoke/revision_path.py
 
 ## smoke-redundancy: 11 copies of one webhook across both listener copies start one run
-smoke-redundancy:
-	python3 tests/smoke/redundancy.py
+smoke-redundancy: tools
+	$(TOOLS) run tests/smoke/redundancy.py
 
 ## drills: every failure drill, with the stub model (free); drill-<name> runs one
-drills:
-	python3 drills/run.py all
+drills: tools
+	$(TOOLS) run drills/run.py all
 
-drill-%:
-	python3 drills/run.py $*
+drill-%: tools
+	$(TOOLS) run drills/run.py $*
 
 ## metrics: the plan's success criteria, from Jira's history and the coordination database
-metrics:
-	python3 scripts/metrics.py
+metrics: tools
+	$(TOOLS) run scripts/metrics.py
 
 tools:
 	@$(COMPOSE) build -q tools
