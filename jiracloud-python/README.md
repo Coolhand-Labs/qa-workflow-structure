@@ -66,6 +66,7 @@ make demo
 5. **Jira:** it sets up Jira Cloud:
    - a company-managed project (`JIRA_PROJECT_KEY`, default `QATP`);
    - the workflow, its statuses, the Fail Review screen, the agent's fields and the Reviewers role;
+   - a Kanban board with one column per status;
    - three seed stories;
    - a webhook to the cluster, signed with the secret.
 

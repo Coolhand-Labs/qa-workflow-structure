@@ -667,7 +667,7 @@ Added Nov 13, 2026 (stage 12, on the JCLOUD-FOUNDRY branch). `jiracloud-python/`
   - The whole site's issue events therefore reach the listener, which drops other projects' on arrival.
 - **Setup** (`jira/bootstrap/bootstrap.py`, from `jira/cloud.json`) creates these, recording each in `.state/jira.json` so that `make reset` deletes exactly what it made:
   - a company-managed project, made from schemes rather than a template. On the demo site, every software project template failed through `POST /rest/api/3/project`: the asynchronous task ended FAILED with no reason and left half-made schemes behind. A business template worked, and so did a software project that names its schemes. The project uses the default issue type scheme and its own issue screen, screen scheme and issue type screen scheme, so the demo's fields stay off the site's shared Default Screen;
-  - a Kanban board, made from a saved filter, since there's no template to make one;
+  - a Kanban board, made from a saved filter, since there's no template to make one. A new board gets Jira's default columns (To Do, In Progress, Done), which lump the statuses together by category. Setup gives it one column per status through the endpoint the board settings page uses (`/rest/greenhopper/1.0/rapidviewconfig/columns`), as on Data Center: Cloud has no public API for board columns;
   - statuses and their categories;
   - the workflow through the bulk workflow API, validated first;
   - a workflow scheme, the Fail Review screen and the Reviewers role;
@@ -795,7 +795,6 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **A stable tunnel address.** The quick tunnel's address changes on every `make demo`, which is why the hooks are re-pointed each time. A named Cloudflare tunnel or ngrok with a reserved domain would give a fixed address but needs an account. While the tunnel is down, deliveries fail; Azure DevOps retries for a while and may then put a subscription on probation. The poller covers anything missed.
 - **Deleting the process on `make reset`.** Reset deletes the process and the six organization-wide custom fields. If another project in the organization has been moved onto the demo's process, the delete fails and reset keeps them, with a note. Should reset ever remove them more forcefully?
 - **Live generator changes in the cloud.** The Jira Cloud demo bakes `shared/` and `generator/` into its image, so a merged Coolhand PR reaches the cluster only at `make deploy`. Options: mount them from an Azure Files share synced from the repository, or have the image pull the repository at startup. Is a redeploy acceptable for a demo?
-- **Board columns in Jira Cloud.** Cloud has no public REST API for a board's column mapping, so the demo's board relies on the statuses' categories. Do the columns come out readable, or does setup need a manual step in the README?
 - **Model choice and quality.** Plans from gpt-5 (reasoning effort high) haven't yet been compared with Claude's on the same stories: first-pass review rate, critic rounds, cost and latency. Is gpt-5-mini good enough for the critic calls?
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 

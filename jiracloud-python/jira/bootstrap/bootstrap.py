@@ -9,7 +9,8 @@
      fields never land on the site's shared Default Screen. Jira's software
      project templates fail through the REST API on some sites (an asynchronous
      task that ends FAILED, leaving half-made schemes), so the project is made
-     from schemes instead, and its Kanban board from a saved filter.
+     from schemes instead, and its Kanban board from a saved filter, with one
+     column per workflow status.
   3. Create the statuses and the workflow (jira/cloud.json), with Pass Review
      and Fail Review restricted to the Reviewers role, a comment screen on Fail
      Review, and the ticket unassigned on entering Ready for Test Planning or
@@ -151,6 +152,28 @@ def ensure_board(admin, state, project_id):
         save_state(state)
         log("Created the Kanban board.")
     return f"{site_url()}/jira/software/c/projects/{PROJECT_KEY}/boards/{state['board_id']}"
+
+
+def ensure_board_columns(admin, state, status_ids):
+    """One board column per status, in workflow order, so the demo can be watched on the board.
+
+    A new board gets Jira's default columns (To Do, In Progress, Done), which
+    lump the statuses together by category. Jira has no public REST API for
+    board columns, so this uses the endpoint the board settings page uses,
+    as jira-python does on Data Center.
+    """
+    board = int(state["board_id"])
+    wanted = [(s["name"], status_ids[s["name"]]) for s in CONFIG["statuses"]]
+    model = admin.get(f"/rest/greenhopper/1.0/rapidviewconfig/editmodel.json?rapidViewId={board}")
+    current = [(c["name"], [str(m["id"]) for m in c["mappedStatuses"]])
+               for c in model["rapidListConfig"]["mappedColumns"] if not c["isKanPlanColumn"]]
+    if current == [(name, [sid]) for name, sid in wanted]:
+        return
+    admin.put("/rest/greenhopper/1.0/rapidviewconfig/columns", {
+        "rapidViewId": board, "currentStatisticsField": {"id": "issueCount_"},
+        "mappedColumns": [{"name": name, "min": "", "max": "", "isKanPlanColumn": False, "mappedStatuses": [{"id": sid}]}
+                          for name, sid in wanted]})
+    log("Set the board's columns to the workflow statuses.")
 
 
 # -- 3. Statuses, workflow, scheme ---------------------------------------------
@@ -430,6 +453,7 @@ def main():
     ensure_webhook(admin, state, webhook_url, secret)
     stories = ensure_seed_stories(admin, CONFIG["project"]["issue_type"])
     state["board_url"] = ensure_board(admin, state, project_id)
+    ensure_board_columns(admin, state, status_ids)
     state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save_state(state)
 
