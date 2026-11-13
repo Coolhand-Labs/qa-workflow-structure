@@ -178,3 +178,20 @@ def test_request_id_is_the_last_call_that_changed_the_sections():
 def test_request_id_without_fix_rounds_is_the_draft():
     model = ScriptedModel(generate=[with_id(plan(), "req_gen")], critic=[with_id({"findings": []}, "req_c1")])
     assert generate_plan(TICKET, model).request_id == "req_gen"
+
+
+def test_cloud_comments_are_attributed_by_display_name_not_account_id():
+    """Jira Cloud authors are accountIds; the model and the announcement get the person's name."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.agent.generate import Revision
+    from app.agent.run import announcement
+    from app.jira_client import Comment
+    comment = Comment("712020:reviewer-0001", datetime.now(timezone.utc), "Add an expired-consent case.",
+                      author_name="Demo Reviewer")
+    revision = Revision(dict(GOOD), 1, [comment])
+    assert 'author="Demo Reviewer"' in generate.revision_task("task", revision)
+    result = SimpleNamespace(responses=[{"comment": "R1", "response": "Added S5."}], policy_conflicts=[], blockers=[])
+    text = announcement(2, "plan-v2.md", result, revision)
+    assert '* *Demo Reviewer:* "Add an expired-consent case."' in text and "712020:" not in text

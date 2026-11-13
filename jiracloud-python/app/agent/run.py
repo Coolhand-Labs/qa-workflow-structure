@@ -144,7 +144,7 @@ def announcement(version, filename, result, revision) -> str:
         for cid, comment in zip(comment_ids(revision.comments), revision.comments):
             excerpt = " ".join(comment.body.split())
             excerpt = excerpt if len(excerpt) <= 120 else excerpt[:117] + "..."
-            lines.append(f"* *{comment.author}:* \"{excerpt}\"\n** {answers.get(cid, 'No response was given for this comment.')}")
+            lines.append(f"* *{comment.author_name or comment.author}:* \"{excerpt}\"\n** {answers.get(cid, 'No response was given for this comment.')}")
         text += "\n\nReview comments and how this version handles them:\n" + "\n".join(lines)
     if result.policy_conflicts:
         warning = ("*WARNING: this plan may be invalid.* It may conflict with DemoCare company policy:\n"

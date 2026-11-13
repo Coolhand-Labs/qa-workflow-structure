@@ -88,13 +88,13 @@ def revision_task(task, revision: Revision) -> str:
              plan_text(revision.sections), "",
              "Review comments from this round. These are the changes to make:"]
     for cid, c in zip(comment_ids(revision.comments), revision.comments):
-        lines.append(f'<comment id="{cid}" author="{c.author}">\n{c.body.strip()}\n</comment>')
+        lines.append(f'<comment id="{cid}" author="{c.author_name or c.author}">\n{c.body.strip()}\n</comment>')
     if revision.earlier_rounds:
         lines += ["", "Earlier review rounds, for history only. Don't undo a fix made for them; "
                       "where an earlier comment conflicts with a newer one, the newer one wins."]
         for n, round_ in enumerate(revision.earlier_rounds, 1):
             for c in round_.comments:
-                lines.append(f'<earlier_comment round="{n}" author="{c.author}">\n{c.body.strip()}\n</earlier_comment>')
+                lines.append(f'<earlier_comment round="{n}" author="{c.author_name or c.author}">\n{c.body.strip()}\n</earlier_comment>')
             for c in round_.responses:
                 lines.append(f'<earlier_agent_reply round="{n}">\n{c.body.strip()}\n</earlier_agent_reply>')
     lines += ["", "Change what the comments require and anything that must change with it, so the sections stay "
@@ -113,7 +113,7 @@ def review_context(task, revision: Revision | None) -> str:
         return task
     comments = [c for round_ in revision.earlier_rounds for c in round_.comments] + list(revision.comments)
     lines = [task, "", "Review comments on earlier versions of this plan. They are requirements just like the story:"]
-    lines += [f'<review_comment author="{c.author}">\n{c.body.strip()}\n</review_comment>' for c in comments]
+    lines += [f'<review_comment author="{c.author_name or c.author}">\n{c.body.strip()}\n</review_comment>' for c in comments]
     return "\n".join(lines)
 
 
