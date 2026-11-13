@@ -356,8 +356,11 @@ def ensure_role_members(admin, project_id, reviewers_role_id, admin_id, agent_id
 
 def ensure_webhook(admin, state, url, secret):
     spec = CONFIG["webhook"]
+    # No JQL filter: Jira Cloud checks a filter against its search index, which lags behind
+    # writes, so a filtered webhook silently drops most events for a just-changed issue (6 of
+    # 7 in a test on Nov 13, 2026). The listener ignores other projects' issues itself.
     body = {"name": spec["name"], "url": url, "events": spec["events"], "excludeBody": False, "enabled": True,
-            "filters": {"issue-related-events-section": f"project = {PROJECT_KEY}"}, "secret": secret}
+            "filters": {"issue-related-events-section": ""}, "secret": secret}
     hook_id = state.get("webhook_id")
     if hook_id:
         try:

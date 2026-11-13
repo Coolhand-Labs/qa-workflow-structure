@@ -658,9 +658,13 @@ Added Nov 13, 2026 (stage 12, on the JCLOUD-FOUNDRY branch). `jiracloud-python/`
     - Status history comes from the paginated `/rest/api/3/issue/{key}/changelog`.
   - **Attachments:** downloads are redirected to Atlassian's media service and fetched without our credentials.
 - **The poller's JQL** names the project (`JIRA_PROJECT_KEY`, default `QATP`), since a Cloud site holds other projects.
-- **Webhook:** an admin webhook (`/rest/webhooks/1.0/webhook`) with a `secret`, filtered to the project. Jira signs deliveries with `X-Hub-Signature`, which the listener already checks.
+- **Webhook:** an admin webhook (`/rest/webhooks/1.0/webhook`) with a `secret`. Jira signs deliveries with `X-Hub-Signature`, which the listener already checks.
+  - **It has no JQL filter.** Jira Cloud checks a webhook's JQL against its search index, which lags behind writes. With `project = QATP` as the filter, only 1 of 7 changes to a new issue was delivered (Nov 13, 2026); without it, all 7 arrived within seconds.
+  - The whole site's issue events therefore reach the listener, which drops other projects' on arrival.
 - **Setup** (`jira/bootstrap/bootstrap.py`, from `jira/cloud.json`) creates these, recording each in `.state/jira.json` so that `make reset` deletes exactly what it made:
-  - a company-managed project, with statuses and their categories;
+  - a company-managed project, made from schemes rather than a template. On the demo site, every software project template failed through `POST /rest/api/3/project`: the asynchronous task ended FAILED with no reason and left half-made schemes behind. A business template worked, and so did a software project that names its schemes. The project uses the default issue type scheme and its own issue screen, screen scheme and issue type screen scheme, so the demo's fields stay off the site's shared Default Screen;
+  - a Kanban board, made from a saved filter, since there's no template to make one;
+  - statuses and their categories;
   - the workflow through the bulk workflow API, validated first;
   - a workflow scheme, the Fail Review screen and the Reviewers role;
   - the agent's custom fields on the project's screens;
@@ -708,7 +712,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 
 10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
 11. **The Jira + C# demo and coolhand-csharp.** Done Nov 12, 2026. `jira-csharp/` was added (see Jira + C# demo), together with coolhand-csharp, Coolhand's C# SDK, ported from coolhand-node and published to Coolhand-Labs/coolhand-csharp.
-12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes. The first live run against Azure and Jira Cloud is under way.
+12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes (143 tests). Against Azure and the coolhandlabs Jira Cloud site, `make demo` sets everything up, and `smoke-jira` and `smoke-stack` pass. The end-to-end smoke tests and drills are next.
 
 ## Success criteria
 

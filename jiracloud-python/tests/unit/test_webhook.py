@@ -63,3 +63,13 @@ def test_parse_assignee_change():
                        "changelog": {"items": [{"field": "assignee", "fromString": "Demo Reviewer", "toString": None}]}}).encode()
     event = parse_event(body)
     assert event.assignee_changed and event.status_change is None and event.actor == "557058:reviewer-0001"
+
+
+def test_parse_project_from_the_fields_or_the_key():
+    """The webhook covers the whole site (no JQL filter), so the listener needs each issue's project."""
+    with_field = json.dumps({"webhookEvent": "jira:issue_updated",
+                             "issue": {"id": "1", "key": "KAN-4", "fields": {"project": {"key": "KAN"}}}}).encode()
+    assert parse_event(with_field).project == "KAN"
+    key_only = json.dumps({"webhookEvent": "jira:issue_created", "issue": {"id": "2", "key": "QATP-12", "fields": {}}}).encode()
+    assert parse_event(key_only).project == "QATP"
+    assert parse_event(json.dumps({"webhookEvent": "x"}).encode()).project is None

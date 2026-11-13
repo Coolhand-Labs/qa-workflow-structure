@@ -90,6 +90,11 @@ async def jira_webhook(request: Request):
         return Response(status_code=401)
 
     event = parse_event(body)
+    if event.project and event.project != poller.PROJECT:
+        # The webhook has no JQL filter (Jira Cloud drops events that a filter would
+        # match, since it checks them against a search index that lags behind), so
+        # every project on the site is delivered here. Only the demo's is ours.
+        return Response(status_code=204)
     fields = {"instance": settings.instance_id, "event": event.event, "ticket": event.ticket_key,
               "status": event.status, "status_change": event.status_change}
     # Only status changes, new tickets and a person changing the assignee (to

@@ -8,7 +8,7 @@ back to two at the end, even if a check fails). Checks:
   - the agent can transition, set custom fields and comment
   - only the Reviewers role can use Pass Review and Fail Review
   - a Fail Review comment is saved
-  - the webhook is on, points at the ingress, and covers only the demo project
+  - the webhook is on, points at the ingress, and has no JQL filter (the listener ignores other projects)
 Signed deliveries reaching the listener are smoke-stack's job.
 """
 
@@ -33,7 +33,8 @@ def main():
     hook = cloud_http.Jira.admin().get(f"/rest/webhooks/1.0/webhook/{cloud_http.load_state()['webhook_id']}")
     check(hook.get("enabled") is True, "webhook enabled")
     check(hook.get("url") == f"https://{INGRESS_HOST}/jira/webhook", f"webhook points at the ingress ({hook.get('url')})")
-    check(PROJECT_KEY in str(hook.get("filters")), f"webhook limited to project {PROJECT_KEY}")
+    jql = (hook.get("filters") or {}).get("issue-related-events-section") or ""
+    check(not jql, f"webhook has no JQL filter (Jira Cloud drops filtered events) ({jql!r})")
 
     kubectl("scale", "deployment/listener-app", "--replicas=0")
     try:
