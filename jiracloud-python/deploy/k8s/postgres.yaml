@@ -1,0 +1,84 @@
+# The coordination database: claims, runs, failed attempts, plan versions.
+#
+# Postgres in the cluster, on a 4 GB Standard SSD volume that survives make down (the
+# cluster stopping) and pod restarts. An Azure Database for PostgreSQL server cost
+# about $18 a month for the same job, and Azure restarts a stopped one after 7 days.
+# The password is a Key Vault secret (make demo generates it once), mounted like the
+# listener's secrets, so this pod uses the agent's identity to read Key Vault.
+apiVersion: v1
+kind: Service
+metadata:
+  name: coord-db
+  namespace: ${NAMESPACE}
+spec:
+  selector:
+    app: coord-db
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coord-db
+  namespace: ${NAMESPACE}
+spec:
+  serviceName: coord-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coord-db
+  template:
+    metadata:
+      labels:
+        app: coord-db
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: ${SERVICE_ACCOUNT}
+      securityContext:
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: postgres:16.9
+          env:
+            - name: POSTGRES_USER
+              value: coord
+            - name: POSTGRES_DB
+              value: coord
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/qa/coord_db_password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "coord", "-d", "coord"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: secrets
+              mountPath: /run/secrets/qa
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: qa-demo-secrets
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: managed-csi
+        resources:
+          requests:
+            storage: 4Gi

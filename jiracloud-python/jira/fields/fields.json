@@ -1,0 +1,11 @@
+{
+  "_comment": "Custom fields bootstrap creates and adds to the QA project's screens. The agent and listener write them; people only read them. Postgres is the source of truth for claims and failures; these fields mirror it for visibility.",
+  "fields": [
+    {"name": "test_plan_version", "type": "float", "description": "Number of the latest test plan version attached to the ticket."},
+    {"name": "critic_blockers_unresolved", "type": "textfield", "description": "\"true\" when the latest plan was posted with unresolved critic blockers."},
+    {"name": "agent_run_id", "type": "textfield", "description": "Run ID of the agent run that holds (or last held) the claim."},
+    {"name": "agent_started_at", "type": "datetime", "description": "When the current or last agent run started."},
+    {"name": "agent_finished_at", "type": "datetime", "description": "When the last agent run finished."},
+    {"name": "failed_attempt_count", "type": "float", "description": "Failed agent attempts in the current status window."}
+  ]
+}

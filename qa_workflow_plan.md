@@ -14,17 +14,18 @@ The system has three layers that work together:
 
 ## Demos
 
-Decided Nov 10, 2026: the repository is a master directory holding demos of the same system. A third, `jira-csharp/`, was added Nov 12, 2026.
+Decided Nov 10, 2026: the repository is a master directory holding demos of the same system. A third, `jira-csharp/`, was added Nov 12, 2026, and a fourth, `jiracloud-python/`, on Nov 13, 2026.
 
 | Demo | Ticketing system | Listener, poller and agent | Ports |
 | --- | --- | --- | --- |
 | `jira-python/` | Jira Data Center, local in Docker | Python | 8080, 8090, 8025 |
 | `azuredevops-java/` | Azure DevOps Services, in the cloud | Java 25 (Corretto), Coolhand's coolhand-java SDK | 8190, 8125 |
 | `jira-csharp/` | Jira Data Center, local in Docker (its own instance) | C# (.NET 10), Coolhand's coolhand-csharp SDK | 8280, 8290, 8225 |
+| `jiracloud-python/` | Jira Cloud (the user's site) | Python in Azure Kubernetes Service, an OpenAI model in Azure AI Foundry | 8325 (mail, port-forwarded) |
 
-Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below. The C# demo is the Jira demo with its runtime in C#; see "Jira + C# demo".
+Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below. The C# demo is the Jira demo with its runtime in C#; see "Jira + C# demo". The Jira Cloud demo runs the Python agent in Azure against Jira Cloud and a Foundry model; see "Jira Cloud + AKS + Foundry demo".
 
-- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`, `qa-demo-cs`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so they can all run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
+- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`, `qa-demo-cs`, `qa-demo-jc`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so they can all run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
 - **Shared material is read live by every demo.** These live once at the top level and are mounted read-only into each demo's containers, so an edit changes them all:
   - `shared/agent/`: system prompts, output schemas, the request label, the Coolhand workload, the critic severities.
   - `shared/db/migrations/`: the coordination schema.
@@ -464,6 +465,16 @@ jira-csharp/               the Jira + C# demo
   app/                     .NET solution: QaDemo/ (Listener/, Agent/, Jira/), QaDemo.Tests/, Dockerfile
   deploy/load-balancer/    nginx config for the listener copies
   tests/smoke/, drills/, scripts/   copies of jira-python's, pointed at this demo's ports
+
+jiracloud-python/          the Jira Cloud + AKS + Foundry demo
+  Makefile, docker-compose.yml (tools container, local test database), .env.example, README.md
+  infra/terraform/         resource group, AKS, Foundry, Key Vault, registry, identity, cert-manager
+  deploy/k8s/              namespace, Postgres, listener deployment, Key Vault mount, ingress and TLS, mailpit
+  tools/Dockerfile         Azure CLI, Terraform, kubectl, kubelogin
+  jira/                    cloud.json and bootstrap/ (Jira Cloud setup, pause, destroy, stories)
+  app/                     jira-python's app, with jira_client/cloud.py and the Foundry client in agent/llm.py
+  tests/                   unit, integration, parity, smoke (kit.py: Jira Cloud, kubectl, queries in a pod)
+  drills/, scripts/        failure drills against the cluster; metrics.py; cloud.sh (what make runs)
 ```
 
 **The README must cover:**
@@ -592,6 +603,121 @@ Verified Nov 12, 2026, with the SDK built from GitHub at the pinned commit:
   - The Pass Review feedback was accepted with an empty `llm_request_log_id`, the same as the Python demo's first run. Feedback matching still has to be checked in the Coolhand dashboard (see Improvement layer).
 
 
+## Jira Cloud + AKS + Foundry demo
+
+Added Nov 13, 2026 (stage 12, on the JCLOUD-FOUNDRY branch). `jiracloud-python/` runs jira-python's agent in Azure against Jira Cloud, with an OpenAI model in Azure AI Foundry instead of Claude. It has the same workflow, guarantees and drills. The make targets follow the Azure DevOps demo's, since both use a cloud ticketing system: `make demo` creates or resumes, `make down` pauses and keeps everything, `make reset` deletes everything.
+
+### Hosting
+
+- **Everything runs in Azure,** in one resource group that Terraform creates (`infra/terraform/`, state in `.state/terraform/`):
+  - **AKS:** one node, Free tier, Entra-only (local accounts off, Azure RBAC). Add-ons: workload identity, the application routing add-on (managed nginx), the Key Vault secrets driver, and Cilium network policy.
+  - **Registry:** Azure Container Registry, with the image built there by `az acr build`, so the host needs no Docker build for the cluster.
+  - **Secrets:** Key Vault, in RBAC mode.
+  - **Model:** the Foundry account, a project, and the model deployment.
+  - **TLS:** cert-manager, installed by Terraform's Helm provider.
+- **No Log Analytics,** to keep cost down; `make logs` reads pod logs.
+- **The node is `Standard_D2as_v6`** (2 vCPUs, 8 GB), with a 64 GB OS disk instead of AKS's default 128 GB. The first cluster used a 4-vCPU `Standard_D4s_v6`, sized on the guess that two vCPUs wouldn't fit the add-ons. The workload turned out to be tiny, so it was cut to two on Nov 13, 2026, which halves the bill. The size has to be one AKS offers in the region and one the subscription has vCPU quota for. On the first subscription, DSv5 had no quota, and AKS refused v4 sizes in centralus. The size is `AKS_NODE_SIZE` in `.env`.
+- **The add-on's default ingress controller is off** (`default_nginx_controller = "None"`). It held a second public IP that nothing used; the demo has its own controller with the DNS label. On a cluster that already had it, the setting doesn't remove it, so `make deploy` deletes it.
+- **The 2-vCPU node's CPU is mostly reserved by AKS.** System pods request about 1.3 of the node's 1.9 allocatable vCPU: two each of coredns, metrics-server and the workload identity webhook, plus the CSI drivers, Cilium and the rest. Each nginx replica requests 500m, and the add-on's default is at least two.
+  - So the demo's ingress controller runs one replica (`scaling` in `ingress.yaml`).
+  - The listener copies and the database request 25m of CPU each, and mailpit 20m. Requests are reservations, not limits: the pods idle near zero and use the node's spare CPU when busy.
+  - With those, everything fits with a little room. A larger workload would need `AKS_NODE_SIZE` raised.
+- **The coordination database is Postgres in the cluster** (`deploy/k8s/postgres.yaml`): a StatefulSet on a 4 GB Standard SSD volume, which survives pod restarts and `make down`. It started as Azure Database for PostgreSQL Flexible Server (B1ms) with Entra-only sign-in as the agent's identity, and moved into the cluster on Nov 13, 2026. That saves about $18 a month, and Azure no longer restarts a stopped server after 7 days of `make down`. Managed identity matters for Foundry, not for the database. The data was copied across, so history and metrics carried over.
+- **The default region is centralus.** The first subscription couldn't create a Burstable PostgreSQL server in eastus2 (`SkuNotAvailable` in every zone) or eastus (the location is restricted), though the capability API listed it, which no longer matters now that the database runs in the cluster. The region must offer the model as Global Standard. It's set by `AZURE_LOCATION`.
+- **The tools run in a container** (`tools/Dockerfile`: the Azure CLI, Terraform, kubectl, kubelogin). The one exception is signing in: `make login` runs `az login` on the host, and the container mounts `~/.azure`. The user's tenant blocks the device-code sign-in a container would otherwise need (AADSTS 530035).
+- **Ingress:** the add-on's nginx controller, with an Azure DNS label, gives `https://qa-demo-<suffix>.<region>.cloudapp.azure.com`. It carries a Let's Encrypt certificate (cert-manager, HTTP-01), and only `/jira/webhook` and `/health` are routed. Jira Cloud needs a public, trusted HTTPS endpoint (see Jira Cloud above). No email address is sent to Let's Encrypt.
+- **Two listener copies** run as one Deployment behind a Service, which takes the place of the local demos' nginx. Readiness is a TCP check, not `/health`, so a database outage doesn't take the copies out of the Service. Jira's deliveries are still accepted, and the poller recovers them (the db-down drill).
+- **`shared/` and `generator/` are baked into the image.** In the cluster, a change to them, including a merged Coolhand PR, takes effect at the next `make deploy`, not live. See Open questions.
+- **Costs** about $117 a month while running, at centralus list prices: the node $75, the load balancer $18, the OS disk $10, two public IPs $7, the registry $5 and the database volume about $0.30, plus tokens (about $0.15 to $0.30 per plan with gpt-5). With 4 vCPUs, AKS's default disk and Azure PostgreSQL it was about $240. `make down` stops the node, and the database with it, leaving roughly $30 a month.
+
+### Identity: managed identity, no keys
+
+- **One user-assigned identity, `qa-agent`,** federated with the pods' service account (`system:serviceaccount:qa-demo:qa-agent`). Its roles:
+  - *Cognitive Services OpenAI User* on the Foundry account. The account has local auth disabled, so API keys don't exist.
+  - *Key Vault Secrets User* on the vault. The secrets are mounted as files under `/run/secrets/qa`: the service account's token and email, the webhook secret, the database password and the Coolhand key. The database pod mounts the same secrets to read its password, and `app/coord.py` reads it on each connect (`COORD_DB_PASSWORD_FILE`). `make demo` writes them with `az keyvault secret set`, so they never land in Terraform state.
+- **People:** the person running the demo needs Contributor plus Role Based Access Control Administrator (or Owner), because Terraform creates role assignments. The kubelet gets AcrPull, and the person gets AKS RBAC Cluster Admin.
+- **Jira:** the agent is an **Atlassian service account** (app role Jira → User) with a scoped API token (`read:jira-work`, `write:jira-work`, `read:jira-user`). Scoped tokens only work through the API gateway (`https://api.atlassian.com/ex/jira/<cloudId>`), and the cloud ID comes from `<site>/_edge/tenant_info`. Setup and the reviewer use the person's classic API token on the site URL. Setup puts the service account in the project's Administrators role.
+
+### The Foundry call
+
+`app/agent/llm.py` has `FoundryLLM` in place of `ClaudeLLM`, behind the same `complete(Request)` interface, with the same stub model for drills.
+
+- **Client:** the OpenAI SDK (3.x) against `<endpoint>/openai/v1/`. Its `api_key` is a bearer-token provider from `DefaultAzureCredential`, so each request carries a fresh managed-identity token.
+- **Request:** the Responses API.
+  - **Input:** three developer messages (the request label, the generator reference material, the system prompt), then the user task. Stable content comes first, because OpenAI's prompt caching is automatic and works on prefixes.
+  - **Caching:** `prompt_cache_key` is `<workload>/<purpose>`.
+  - **Output:** `text.format` is a strict `json_schema` (the shared schemas already follow strict mode's rules).
+  - **Options:** `reasoning.effort` is `AGENT_EFFORT` (high by default), and `store=false`.
+- **Request ID:** the `x-request-id` response header. It is stored in `plan_versions.coolhand_trace_id`, because Coolhand matches feedback on `llm_provider_unique_id`.
+- **Errors:** a refusal, an incomplete response or empty text raises `LLMError`, as do rate limits, API errors and connection errors.
+- **Coolhand:** coolhand-python 0.10.0 captures the SDK's traffic (it patches `httpx2`, which openai 3.x uses) and redacts auth headers.
+
+### Jira Cloud
+
+- **The client** is `app/jira_client/cloud.py` (`CloudJira`), in place of `DataCenterJira`:
+  - **People:** they are account IDs: `myself`, assignees and comment authors.
+  - **Endpoints:**
+    - Issues and comments stay on REST v2, which still accepts wiki-markup strings, so the announcement and parity cases are unchanged.
+    - Search uses `/rest/api/3/search/jql` with `nextPageToken`.
+    - Status history comes from the paginated `/rest/api/3/issue/{key}/changelog`.
+  - **Attachments:** downloads are redirected to Atlassian's media service and fetched without our credentials.
+- **The poller's JQL** names the project (`JIRA_PROJECT_KEY`, default `QATP`), since a Cloud site holds other projects.
+- **Webhook:** an admin webhook (`/rest/webhooks/1.0/webhook`) with a `secret`. Jira signs deliveries with `X-Hub-Signature`, which the listener already checks.
+  - **It has no JQL filter.** Jira Cloud checks a webhook's JQL against its search index, which lags behind writes. With `project = QATP` as the filter, only 1 of 7 changes to a new issue was delivered (Nov 13, 2026); without it, all 7 arrived within seconds.
+  - The whole site's issue events therefore reach the listener, which drops other projects' on arrival.
+- **Setup** (`jira/bootstrap/bootstrap.py`, from `jira/cloud.json`) creates these, recording each in `.state/jira.json` so that `make reset` deletes exactly what it made:
+  - a company-managed project, made from schemes rather than a template. On the demo site, every software project template failed through `POST /rest/api/3/project`: the asynchronous task ended FAILED with no reason and left half-made schemes behind. A business template worked, and so did a software project that names its schemes. The project uses the default issue type scheme and its own issue screen, screen scheme and issue type screen scheme, so the demo's fields stay off the site's shared Default Screen;
+  - a Kanban board, made from a saved filter, since there's no template to make one. A new board gets Jira's default columns (To Do, In Progress, Done), which lump the statuses together by category. Setup gives it one column per status through the endpoint the board settings page uses (`/rest/greenhopper/1.0/rapidviewconfig/columns`), as on Data Center: Cloud has no public API for board columns;
+  - statuses and their categories;
+  - the workflow through the bulk workflow API, validated first;
+  - a workflow scheme, the Fail Review screen and the Reviewers role;
+  - the agent's custom fields on the project's screens;
+  - role members, the webhook and the seed stories.
+- **Parity:** `test_parity` runs every case in `shared/parity/cases.json` except the Data Center webhook bodies, which carry usernames. Its own webhook tests use account IDs.
+
+### Smoke tests and drills
+
+They run in the tools container (`cloud.sh run`). `tests/smoke/kit.py` holds what they share:
+
+- **Jira:** the app's `CloudJira` client, as the reviewer and as the service account. Transitions are used by name.
+- **Database queries:** run inside a listener pod, as the agent's identity, since the database has no other login.
+- **Mailpit:** reached through `kubectl port-forward`.
+
+What changes from the local demos:
+
+- **Drill settings:** the drills patch the listener ConfigMap (stub model, short timings) and roll the copies, then put the old settings back.
+- **kill-run:** force-deletes the pod that holds the claim.
+- **db-down:** applies a NetworkPolicy that denies every connection into the database pod. While the database was Azure PostgreSQL, it blocked egress to the server's IP instead. Cilium applies CIDR rules only to traffic leaving the cluster, so in-cluster traffic such as DNS had to be allowed separately.
+- **Redundancy:** "one copy down" scales the Deployment to one copy, and duplicate deliveries go straight to each pod through port-forwards.
+- **smoke-jira:** has no stub listener. It scales the listener to zero while it walks a story through the workflow, and checks the webhook's configuration instead of its deliveries. smoke-stack checks real deliveries.
+
+### Verified (Nov 13, 2026)
+
+The system ran against a pay-as-you-go subscription (centralus) and the coolhandlabs Jira Cloud site.
+
+- **Tests:** `make test` passes, 144 tests, including the shared parity cases and a fake Foundry endpoint driven by the real OpenAI SDK.
+- **Setup:** `make demo` builds everything from nothing in about 20 minutes, once the region and node size suit the subscription (see Hosting). `smoke-jira` and `smoke-stack` pass.
+- **No keys:** the Foundry account reports `disableLocalAuth=true`, Azure refuses to list its keys, and a call with a made-up key gets 401. The pods call it with their managed identity.
+- **`smoke-happy` with gpt-5** (reasoning effort high):
+  - Generating 3.6 seconds after the click, and v1 in review after 158 seconds.
+  - The generate call used about 8,000 input and 6,900 output tokens, the critic call about 8,800 and 5,100. Their prompt-cache reads were 0: each call type has its own `prompt_cache_key`, so caching only helps a second call of the same type.
+  - Foundry's `x-request-id` was stored, and Coolhand accepted the review feedback, with an empty `llm_request_log_id` as in the other demos' first runs.
+- **`smoke-revise` with gpt-5:**
+  - v2 arrived 178 seconds after Fail Review and answered both review comments.
+  - Fail Review with no comments got a question back.
+  - That run showed the reviewer named by account ID in the announcement. Comment authors now use the display name in the prompt and the announcement; Data Center comments have none, so they keep the username.
+- **Drills:** all nine pass in the cluster, on the first run.
+  - The duplicate drill: one run from 11 deliveries, and with one copy scaled away, the survivor took the webhook within 3.4 seconds.
+  - kill-run: a force-deleted pod's claim expired, and the poller's run on the replacement pod posted.
+  - webhooks-off: the poller picked the story up 9 seconds after the click.
+  - db-down: the poller recovered the story 12 seconds after the database block was lifted.
+- **Metrics:** every must-pass criterion is met.
+  - 12 of 12 entries got a run, after leaving out smoke-jira's hand-walked story.
+  - Webhook pickup p95 was 1.9 seconds.
+  - No duplicate work.
+  - Run p95 was 156 seconds.
+- **Pause and resume:** `make down` paused the webhook and stopped the cluster and the database. `make demo` started them, found nothing to change in Terraform, redeployed and turned the webhook back on, and `smoke-stack` passed again.
+
 ## Build stages
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
@@ -617,6 +743,7 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 
 10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
 11. **The Jira + C# demo and coolhand-csharp.** Done Nov 12, 2026. `jira-csharp/` was added (see Jira + C# demo), together with coolhand-csharp, Coolhand's C# SDK, ported from coolhand-node and published to Coolhand-Labs/coolhand-csharp.
+12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes (143 tests). Against Azure and the coolhandlabs Jira Cloud site: the smoke tests (including gpt-5 runs), all nine drills and the metrics pass (see Verified). `make down` then `make demo` resumes it. Still to check: `make reset`, which deletes the resource group and the Jira project (not run, because the demo is in use).
 
 ## Success criteria
 
@@ -659,7 +786,7 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **Timebomb license terms.** Whether using Atlassian's developer timebomb key for a public demo fits Atlassian's terms. The repository won't contain the key either way.
 - **Required comment on Fail Review.** Fail Review now has a comment screen, but the comment is optional. Whether Jira Data Center can natively *require* it, or needs a Marketplace app, is still unchecked. The revise run's no-feedback fallback covers us either way.
 - **Coolhand.** See the open questions under Improvement layer.
-- **Switching model providers.** The agent should be able to move between frontier model providers (Anthropic, OpenAI, Google Gemini, xAI Grok and others) without losing the metadata Coolhand relies on. The label itself is portable: the `<request_metadata>` block is plain system-prompt text, and the pinned `request_metadata` answer field is standard JSON schema (string `enum`s, every property required, `additionalProperties: false`), which the other providers' structured output accepts, including OpenAI's strict mode. Our output schemas already follow those strict rules. A fixed label at the front also keeps the prefix stable for the other providers' automatic prompt caching. Still open:
+- **Switching model providers.** The agent should be able to move between frontier model providers (Anthropic, OpenAI, Google Gemini, xAI Grok and others) without losing the metadata Coolhand relies on. The label itself is portable: the `<request_metadata>` block is plain system-prompt text, and the pinned `request_metadata` answer field is standard JSON schema (string `enum`s, every property required, `additionalProperties: false`), which the other providers' structured output accepts, including OpenAI's strict mode. Our output schemas already follow those strict rules. A fixed label at the front also keeps the prefix stable for the other providers' automatic prompt caching. The Jira Cloud demo's `FoundryLLM` is the first second provider: an OpenAI client behind the same interface, reusing `METADATA_BLOCK` and `with_metadata()`, with the request ID taken from `x-request-id`; coolhand-python 0.10.0 also captures the OpenAI SDK. Still open for the other demos and providers:
   - **Client per provider.** `app/agent/llm.py` only works with Anthropic (beta streaming, `output_config`, `cache_control`, `fallbacks`, adaptive thinking). Each provider needs its own client behind the same `complete(Request)` interface, reusing `METADATA_BLOCK` and `with_metadata()`, with the provider chosen by configuration.
   - **Trace capture.** Unchecked whether the Coolhand SDK (pinned to 0.10.0, which hooks the Anthropic SDK's `httpx2`) captures OpenAI, Gemini and xAI SDK traffic, and whether `coolhand.with_context` workload and template labels attach to those calls.
   - **Feedback matching.** Feedback is matched on the Anthropic request ID stored in `plan_versions.coolhand_trace_id`. Confirm which ID each provider exposes and whether Coolhand's `create_feedback` matches on it.
@@ -667,6 +794,8 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **A separate agent account in Azure DevOps.** The agent acts as the token's owner, so in the Azure DevOps demo the agent and the reviewer are one account, told apart by the comment marker. An optional `ADO_AGENT_PAT` for a second account, such as a free extra user, would let the agent assign itself and comment under its own name, as in Jira. Is it worth the extra setup?
 - **A stable tunnel address.** The quick tunnel's address changes on every `make demo`, which is why the hooks are re-pointed each time. A named Cloudflare tunnel or ngrok with a reserved domain would give a fixed address but needs an account. While the tunnel is down, deliveries fail; Azure DevOps retries for a while and may then put a subscription on probation. The poller covers anything missed.
 - **Deleting the process on `make reset`.** Reset deletes the process and the six organization-wide custom fields. If another project in the organization has been moved onto the demo's process, the delete fails and reset keeps them, with a note. Should reset ever remove them more forcefully?
+- **Live generator changes in the cloud.** The Jira Cloud demo bakes `shared/` and `generator/` into its image, so a merged Coolhand PR reaches the cluster only at `make deploy`. Options: mount them from an Azure Files share synced from the repository, or have the image pull the repository at startup. Is a redeploy acceptable for a demo?
+- **Model choice and quality.** Plans from gpt-5 (reasoning effort high) haven't yet been compared with Claude's on the same stories: first-pass review rate, critic rounds, cost and latency. Is gpt-5-mini good enough for the critic calls?
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 
 ## Demo content

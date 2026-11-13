@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NAMESPACE}
+---
+# The agent's Kubernetes identity. AKS workload identity exchanges its tokens for
+# Microsoft Entra tokens of the qa-agent managed identity (infra/terraform/identity.tf).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${SERVICE_ACCOUNT}
+  namespace: ${NAMESPACE}
+  annotations:
+    azure.workload.identity/client-id: ${AGENT_CLIENT_ID}
