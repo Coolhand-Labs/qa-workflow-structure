@@ -25,8 +25,8 @@ Drills:
   cutoff         runs that keep hanging: after more than 3 failed attempts no more runs
                  start, and TechOps is told once
   webhooks-off   the Jira webhook disabled: the poller alone picks the ticket up
-  db-down        a NetworkPolicy cuts the copies off from the database: no run starts and
-                 the ticket waits; once it's lifted, the poller recovers it
+  db-down        a NetworkPolicy cuts the database pod off from the listener copies: no
+                 run starts and the ticket waits; once it's lifted, the poller recovers it
   no-feedback    Fail Review with no comments: the agent asks what to change, no new version
   self-check-cap a story the critic can't pass: the plan posts after 3 rounds with an
                  Unresolved critic blockers section
@@ -36,7 +36,6 @@ Drills:
 import json
 import os
 import pathlib
-import socket
 import subprocess
 import sys
 import time
@@ -131,26 +130,18 @@ def drill_webhooks_off():
         check(set_webhook(True) is True, "webhook enabled again")
 
 
-def db_block_policy():
-    """Egress from the listener copies to anywhere but the database server. Cilium applies
-    CIDR rules only to traffic leaving the cluster, so in-cluster traffic (DNS) is allowed
-    separately."""
-    host = settings(["COORD_DB_URL"])["COORD_DB_URL"].split("host=")[1].split()[0]
-    ip = socket.gethostbyname(host)
-    return {
-        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-        "metadata": {"name": "drill-db-down"},
-        "spec": {"podSelector": {"matchLabels": {"app": "listener-app"}}, "policyTypes": ["Egress"],
-                 "egress": [{"to": [{"namespaceSelector": {}}]},
-                            {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [f"{ip}/32"]}}]}]},
-    }, ip
+# Denies every connection into the database pod (an Ingress policy that selects it and allows nothing).
+DB_BLOCK_POLICY = {
+    "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+    "metadata": {"name": "drill-db-down"},
+    "spec": {"podSelector": {"matchLabels": {"app": "coord-db"}}, "policyTypes": ["Ingress"]},
+}
 
 
 def drill_db_down():
     key, ticket_id = new_story()
-    policy, ip = db_block_policy()
-    kubectl("apply", "-f", "-", input=json.dumps(policy))
-    print(f"      database server {ip} cut off from the listener copies", flush=True)
+    kubectl("apply", "-f", "-", input=json.dumps(DB_BLOCK_POLICY))
+    print("      database pod cut off from the listener copies", flush=True)
     try:
         time.sleep(5)
         check(reviewer.do(key, "Start Test Planning"), f"Start Test Planning on {key} with the database unreachable")

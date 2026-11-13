@@ -18,7 +18,13 @@ variable "name" {
 variable "node_size" {
   description = "VM size of the cluster's one node pool (AKS_NODE_SIZE in .env). It must be offered by AKS in the region and have vCPU quota there (az vm list-usage); new subscriptions often have no DSv5 quota, and AKS refuses v4 sizes in some regions. Upgrades add one surge node, so the family's quota needs twice the vCPUs."
   type        = string
-  default     = "Standard_D4s_v6"
+  default     = "Standard_D2as_v6"
+}
+
+variable "node_os_disk_gb" {
+  description = "The node's OS disk. AKS's default is 128 GB of Premium SSD (about $20 a month); 64 GB holds the system images and the demo's with room to spare."
+  type        = number
+  default     = 64
 }
 
 variable "node_count" {

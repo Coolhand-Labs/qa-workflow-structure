@@ -468,8 +468,8 @@ jira-csharp/               the Jira + C# demo
 
 jiracloud-python/          the Jira Cloud + AKS + Foundry demo
   Makefile, docker-compose.yml (tools container, local test database), .env.example, README.md
-  infra/terraform/         resource group, AKS, Foundry, PostgreSQL, Key Vault, registry, identity, cert-manager
-  deploy/k8s/              namespace, listener deployment, Key Vault mount, ingress and TLS, mailpit
+  infra/terraform/         resource group, AKS, Foundry, Key Vault, registry, identity, cert-manager
+  deploy/k8s/              namespace, Postgres, listener deployment, Key Vault mount, ingress and TLS, mailpit
   tools/Dockerfile         Azure CLI, Terraform, kubectl, kubelogin
   jira/                    cloud.json and bootstrap/ (Jira Cloud setup, pause, destroy, stories)
   app/                     jira-python's app, with jira_client/cloud.py and the Foundry client in agent/llm.py
@@ -612,25 +612,29 @@ Added Nov 13, 2026 (stage 12, on the JCLOUD-FOUNDRY branch). `jiracloud-python/`
 - **Everything runs in Azure,** in one resource group that Terraform creates (`infra/terraform/`, state in `.state/terraform/`):
   - **AKS:** one node, Free tier, Entra-only (local accounts off, Azure RBAC). Add-ons: workload identity, the application routing add-on (managed nginx), the Key Vault secrets driver, and Cilium network policy.
   - **Registry:** Azure Container Registry, with the image built there by `az acr build`, so the host needs no Docker build for the cluster.
-  - **Database:** PostgreSQL Flexible Server, Burstable B1ms, as the coordination database.
   - **Secrets:** Key Vault, in RBAC mode.
   - **Model:** the Foundry account, a project, and the model deployment.
   - **TLS:** cert-manager, installed by Terraform's Helm provider.
 - **No Log Analytics,** to keep cost down; `make logs` reads pod logs.
-- **The node is `Standard_D4s_v6`.** Two vCPUs don't fit the add-ons, cert-manager and two listener copies. The size has to be one AKS offers in the region and one the subscription has vCPU quota for. On the first subscription, DSv5 had no quota, and AKS refused v4 sizes in centralus. The size is `AKS_NODE_SIZE` in `.env`.
-- **The default region is centralus.** The first subscription couldn't create a Burstable PostgreSQL server in eastus2 (`SkuNotAvailable` in every zone) or eastus (the location is restricted), though the capability API listed it. The region must also offer the model as Global Standard. It's set by `AZURE_LOCATION`.
+- **The node is `Standard_D2as_v6`** (2 vCPUs, 8 GB), with a 64 GB OS disk instead of AKS's default 128 GB. The first cluster used a 4-vCPU `Standard_D4s_v6`, sized on the guess that two vCPUs wouldn't fit the add-ons. The workload turned out to be tiny, so it was cut to two on Nov 13, 2026, which halves the bill. The size has to be one AKS offers in the region and one the subscription has vCPU quota for. On the first subscription, DSv5 had no quota, and AKS refused v4 sizes in centralus. The size is `AKS_NODE_SIZE` in `.env`.
+- **The add-on's default ingress controller is off** (`default_nginx_controller = "None"`). It held a second public IP that nothing used; the demo has its own controller with the DNS label. On a cluster that already had it, the setting doesn't remove it, so `make deploy` deletes it.
+- **The 2-vCPU node's CPU is mostly reserved by AKS.** System pods request about 1.3 of the node's 1.9 allocatable vCPU: two each of coredns, metrics-server and the workload identity webhook, plus the CSI drivers, Cilium and the rest. Each nginx replica requests 500m, and the add-on's default is at least two.
+  - So the demo's ingress controller runs one replica (`scaling` in `ingress.yaml`).
+  - The listener copies and the database request 25m of CPU each, and mailpit 20m. Requests are reservations, not limits: the pods idle near zero and use the node's spare CPU when busy.
+  - With those, everything fits with a little room. A larger workload would need `AKS_NODE_SIZE` raised.
+- **The coordination database is Postgres in the cluster** (`deploy/k8s/postgres.yaml`): a StatefulSet on a 4 GB Standard SSD volume, which survives pod restarts and `make down`. It started as Azure Database for PostgreSQL Flexible Server (B1ms) with Entra-only sign-in as the agent's identity, and moved into the cluster on Nov 13, 2026. That saves about $18 a month, and Azure no longer restarts a stopped server after 7 days of `make down`. Managed identity matters for Foundry, not for the database. The data was copied across, so history and metrics carried over.
+- **The default region is centralus.** The first subscription couldn't create a Burstable PostgreSQL server in eastus2 (`SkuNotAvailable` in every zone) or eastus (the location is restricted), though the capability API listed it, which no longer matters now that the database runs in the cluster. The region must offer the model as Global Standard. It's set by `AZURE_LOCATION`.
 - **The tools run in a container** (`tools/Dockerfile`: the Azure CLI, Terraform, kubectl, kubelogin). The one exception is signing in: `make login` runs `az login` on the host, and the container mounts `~/.azure`. The user's tenant blocks the device-code sign-in a container would otherwise need (AADSTS 530035).
 - **Ingress:** the add-on's nginx controller, with an Azure DNS label, gives `https://qa-demo-<suffix>.<region>.cloudapp.azure.com`. It carries a Let's Encrypt certificate (cert-manager, HTTP-01), and only `/jira/webhook` and `/health` are routed. Jira Cloud needs a public, trusted HTTPS endpoint (see Jira Cloud above). No email address is sent to Let's Encrypt.
 - **Two listener copies** run as one Deployment behind a Service, which takes the place of the local demos' nginx. Readiness is a TCP check, not `/health`, so a database outage doesn't take the copies out of the Service. Jira's deliveries are still accepted, and the poller recovers them (the db-down drill).
 - **`shared/` and `generator/` are baked into the image.** In the cluster, a change to them, including a merged Coolhand PR, takes effect at the next `make deploy`, not live. See Open questions.
-- **Costs** about $160 a month while running (node, database, registry), plus tokens. `make down` stops the cluster and the database.
+- **Costs** about $117 a month while running, at centralus list prices: the node $75, the load balancer $18, the OS disk $10, two public IPs $7, the registry $5 and the database volume about $0.30, plus tokens (about $0.15 to $0.30 per plan with gpt-5). With 4 vCPUs, AKS's default disk and Azure PostgreSQL it was about $240. `make down` stops the node, and the database with it, leaving roughly $30 a month.
 
 ### Identity: managed identity, no keys
 
 - **One user-assigned identity, `qa-agent`,** federated with the pods' service account (`system:serviceaccount:qa-demo:qa-agent`). Its roles:
   - *Cognitive Services OpenAI User* on the Foundry account. The account has local auth disabled, so API keys don't exist.
-  - The PostgreSQL server's Entra administrator, since the app runs its own migrations. Password sign-in is off. `app/coord.py` fetches a token for `https://ossrdbms-aad.database.windows.net/.default` on each connect and uses it as the password (`COORD_DB_AUTH=entra`).
-  - *Key Vault Secrets User* on the vault. The secrets are mounted as files under `/run/secrets/qa`: the service account's token and email, the webhook secret and the Coolhand key. `make demo` writes them with `az keyvault secret set`, so they never land in Terraform state.
+  - *Key Vault Secrets User* on the vault. The secrets are mounted as files under `/run/secrets/qa`: the service account's token and email, the webhook secret, the database password and the Coolhand key. The database pod mounts the same secrets to read its password, and `app/coord.py` reads it on each connect (`COORD_DB_PASSWORD_FILE`). `make demo` writes them with `az keyvault secret set`, so they never land in Terraform state.
 - **People:** the person running the demo needs Contributor plus Role Based Access Control Administrator (or Owner), because Terraform creates role assignments. The kubelet gets AcrPull, and the person gets AKS RBAC Cluster Admin.
 - **Jira:** the agent is an **Atlassian service account** (app role Jira → User) with a scoped API token (`read:jira-work`, `write:jira-work`, `read:jira-user`). Scoped tokens only work through the API gateway (`https://api.atlassian.com/ex/jira/<cloudId>`), and the cloud ID comes from `<site>/_edge/tenant_info`. Setup and the reviewer use the person's classic API token on the site URL. Setup puts the service account in the project's Administrators role.
 
@@ -683,7 +687,7 @@ What changes from the local demos:
 
 - **Drill settings:** the drills patch the listener ConfigMap (stub model, short timings) and roll the copies, then put the old settings back.
 - **kill-run:** force-deletes the pod that holds the claim.
-- **db-down:** applies a NetworkPolicy that blocks egress to the database server's IP. Cilium applies CIDR rules only to traffic leaving the cluster, so in-cluster traffic such as DNS is allowed separately.
+- **db-down:** applies a NetworkPolicy that denies every connection into the database pod. While the database was Azure PostgreSQL, it blocked egress to the server's IP instead. Cilium applies CIDR rules only to traffic leaving the cluster, so in-cluster traffic such as DNS had to be allowed separately.
 - **Redundancy:** "one copy down" scales the Deployment to one copy, and duplicate deliveries go straight to each pod through port-forwards.
 - **smoke-jira:** has no stub listener. It scales the listener to zero while it walks a story through the workflow, and checks the webhook's configuration instead of its deliveries. smoke-stack checks real deliveries.
 

@@ -10,6 +10,12 @@ spec:
   controllerNamePrefix: qa-demo
   loadBalancerAnnotations:
     service.beta.kubernetes.io/azure-dns-label-name: ${DNS_LABEL}
+  # One replica: each asks for 500m of CPU and the add-on's default is at least two, which
+  # alone would take half of the demo's 2-vCPU node. Jira's webhooks are a trickle.
+  scaling:
+    minReplicas: 1
+    maxReplicas: 1
+    threshold: steady
 ---
 # Let's Encrypt, answering its HTTP-01 challenge through the same ingress.
 apiVersion: cert-manager.io/v1

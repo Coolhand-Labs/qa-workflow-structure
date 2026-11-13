@@ -6,7 +6,7 @@ Postgres guarantees exactly one winner. See "Atomic claim" in the plan.
 """
 
 import os
-import threading
+import pathlib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,29 +14,15 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 from psycopg.conninfo import make_conninfo
 
-# In Azure the database takes Microsoft Entra sign-ins only, so there is no
-# password: the agent's managed identity (AKS workload identity) gets a token
-# for Azure Database for PostgreSQL and uses it as the password. Tokens last
-# about an hour; azure-identity caches and renews them, so each new connection
-# asks for one. Locally (tests) COORD_DB_URL carries an ordinary password.
-ENTRA_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
-_credential = None
-_credential_lock = threading.Lock()
-
-
-def _entra_token() -> str:
-    global _credential
-    with _credential_lock:
-        if _credential is None:
-            from azure.identity import DefaultAzureCredential
-            _credential = DefaultAzureCredential()
-    return _credential.get_token(ENTRA_SCOPE).token
-
-
+# In AKS the database runs in the cluster (deploy/k8s/postgres.yaml) and its password
+# is a Key Vault secret, mounted as a file like the demo's other secrets:
+# COORD_DB_PASSWORD_FILE names it, and it is read on each connect. Locally (tests)
+# COORD_DB_URL carries the password itself.
 def conninfo(url: str) -> str:
-    """COORD_DB_URL, plus a fresh Entra token as the password when COORD_DB_AUTH=entra."""
-    if os.environ.get("COORD_DB_AUTH") == "entra":
-        return make_conninfo(url, password=_entra_token())
+    """COORD_DB_URL, plus the password from COORD_DB_PASSWORD_FILE when that is set."""
+    path = os.environ.get("COORD_DB_PASSWORD_FILE")
+    if path:
+        return make_conninfo(url, password=pathlib.Path(path).read_text().strip())
     return url
 
 

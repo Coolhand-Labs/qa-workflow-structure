@@ -23,6 +23,7 @@ resource "azurerm_kubernetes_cluster" "aks" {
     name                        = "system"
     vm_size                     = var.node_size
     node_count                  = var.node_count
+    os_disk_size_gb             = var.node_os_disk_gb
     temporary_name_for_rotation = "rotate"
     upgrade_settings {
       max_surge = "10%"
@@ -43,9 +44,11 @@ resource "azurerm_kubernetes_cluster" "aks" {
   }
 
   # AKS's managed nginx ingress (application routing). deploy/k8s/ingress.yaml adds
-  # the demo's own controller, whose public IP gets an Azure DNS name.
+  # the demo's own controller, whose public IP gets an Azure DNS name. The add-on's
+  # default controller is off: it would hold a second public IP that nothing uses.
   web_app_routing {
-    dns_zone_ids = []
+    dns_zone_ids             = []
+    default_nginx_controller = "None"
   }
 
   # Mounts Key Vault secrets into the pods (deploy/k8s/secrets.yaml).

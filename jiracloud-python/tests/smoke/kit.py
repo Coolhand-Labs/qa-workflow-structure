@@ -7,8 +7,8 @@ INGRESS_HOST and KEY_VAULT_NAME. Jira settings come from .env.
   - Jira: `reviewer` is you (JIRA_ADMIN_EMAIL, on the site URL), who plays the reviewer;
     `agent` is the service account, through Atlassian's API gateway. Both are the app's
     own CloudJira client, so attachments, pagination and accountIds work as in the agent.
-  - The coordination database is Entra-only and its one login is the agent's managed
-    identity, so queries run inside a listener pod, as the agent.
+  - The coordination database runs in the cluster and is reachable only there, with its
+    password in the pods' Key Vault mount, so queries run inside a listener pod, as the agent.
   - The listener copies are the pods of deployment/listener-app; a pod's name is its
     instance ID (INSTANCE_ID), which runs record in claimed_by.
 """

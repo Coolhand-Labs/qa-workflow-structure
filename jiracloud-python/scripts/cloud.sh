@@ -9,7 +9,7 @@ STATE_DIR=${STATE_DIR:-$PWD/.state}
 TF="terraform -chdir=infra/terraform"
 export TF_VAR_subscription_id=${AZURE_SUBSCRIPTION_ID:-}
 export TF_VAR_location=${AZURE_LOCATION:-centralus}
-export TF_VAR_node_size=${AKS_NODE_SIZE:-Standard_D4s_v6}
+export TF_VAR_node_size=${AKS_NODE_SIZE:-Standard_D2as_v6}
 export TF_VAR_model_name=${AGENT_MODEL:-gpt-5}
 export TF_VAR_model_version=${AGENT_MODEL_VERSION:-2025-08-07}
 
@@ -36,18 +36,14 @@ tf_init() {
 out() { $TF output -raw "$1"; }
 have_outputs() { [ -s "$STATE_DIR/terraform/terraform.tfstate" ] && $TF output -raw aks_name >/dev/null 2>&1; }
 
-# make down stops the cluster and the database; Terraform and kubectl need them running.
+# make down stops the cluster (the database runs in it); Terraform and kubectl need it running.
 resume() {
   have_outputs || return 0
-  local rg aks pg
-  rg=$(out resource_group); aks=$(out aks_name); pg=$(out postgres_name)
+  local rg aks
+  rg=$(out resource_group); aks=$(out aks_name)
   if [ "$(az aks show -g "$rg" -n "$aks" --query powerState.code -o tsv 2>/dev/null)" = "Stopped" ]; then
     say "Starting the AKS cluster (a few minutes)"
     az aks start -g "$rg" -n "$aks"
-  fi
-  if [ "$(az postgres flexible-server show -g "$rg" -n "$pg" --query state -o tsv 2>/dev/null)" = "Stopped" ]; then
-    say "Starting the coordination database"
-    az postgres flexible-server start -g "$rg" -n "$pg"
   fi
 }
 
@@ -57,7 +53,8 @@ credentials() {
 }
 
 # Key Vault: the Jira service account's token and email, the Coolhand key, and the
-# webhook secret (generated once). New role assignments can take a minute to apply.
+# webhook secret and database password (each generated once). New role assignments
+# can take a minute to apply.
 secrets() {
   local kv; kv=$(out key_vault_name)
   set_secret() {
@@ -71,9 +68,12 @@ secrets() {
   set_secret jira-agent-token "$JIRA_AGENT_TOKEN"
   set_secret jira-agent-email "$JIRA_AGENT_EMAIL"
   set_secret coolhand-api-key "${COOLHAND_API_KEY:-none}"
-  if ! az keyvault secret show --vault-name "$kv" -n webhook-secret -o none 2>/dev/null; then
-    set_secret webhook-secret "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-  fi
+  local generated
+  for generated in webhook-secret coord-db-password; do
+    if ! az keyvault secret show --vault-name "$kv" -n "$generated" -o none 2>/dev/null; then
+      set_secret "$generated" "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    fi
+  done
 }
 
 webhook_secret() { az keyvault secret show --vault-name "$(out key_vault_name)" -n webhook-secret --query value -o tsv; }
@@ -90,11 +90,10 @@ build() {
 }
 
 manifest_env() {
-  export NAMESPACE SERVICE_ACCOUNT AGENT_CLIENT_ID KEY_VAULT_NAME TENANT_ID POSTGRES_FQDN AGENT_DB_USER \
+  export NAMESPACE SERVICE_ACCOUNT AGENT_CLIENT_ID KEY_VAULT_NAME TENANT_ID \
     JIRA_API_URL JIRA_PROJECT_KEY FOUNDRY_ENDPOINT AGENT_MODEL AGENT_EFFORT LLM_MODE IMAGE DNS_LABEL INGRESS_HOST
   NAMESPACE=$(out namespace); SERVICE_ACCOUNT=$(out service_account)
   AGENT_CLIENT_ID=$(out agent_client_id); KEY_VAULT_NAME=$(out key_vault_name); TENANT_ID=$(out tenant_id)
-  POSTGRES_FQDN=$(out postgres_fqdn); AGENT_DB_USER=$(out agent_db_user)
   FOUNDRY_ENDPOINT=$(out foundry_endpoint); AGENT_MODEL=$(out model_deployment)
   DNS_LABEL=$(out dns_label); INGRESS_HOST=$(out ingress_host)
   JIRA_PROJECT_KEY=${JIRA_PROJECT_KEY:-QA}; AGENT_EFFORT=${AGENT_EFFORT:-high}; LLM_MODE=${LLM_MODE:-foundry}
@@ -106,8 +105,13 @@ deploy() {
   [ -s "$STATE_DIR/image" ] || build >/dev/null
   manifest_env
   say "Deploying to AKS ($IMAGE)"
-  python3 scripts/render.py deploy/k8s/namespace.yaml deploy/k8s/secrets.yaml deploy/k8s/app.yaml deploy/k8s/mailpit.yaml \
-    | kubectl apply -f -
+  python3 scripts/render.py deploy/k8s/namespace.yaml deploy/k8s/secrets.yaml deploy/k8s/postgres.yaml \
+      deploy/k8s/app.yaml deploy/k8s/mailpit.yaml | kubectl apply -f -
+  kubectl -n "$NAMESPACE" rollout status statefulset/coord-db --timeout=600s
+  # The routing add-on's default controller holds a public IP and 500m of CPU that nothing
+  # uses. Terraform turns it off (default_nginx_controller = "None"), but a cluster that
+  # already had it keeps the resource until it's deleted.
+  kubectl delete nginxingresscontroller default --ignore-not-found
   # The ingress controller and certificate resources need their CRDs, which arrive with the add-ons.
   for _ in $(seq 1 30); do
     python3 scripts/render.py deploy/k8s/ingress.yaml | kubectl apply -f - && break
@@ -165,9 +169,8 @@ cmd_down() {
   local rg; rg=$(out resource_group)
   credentials
   kubectl -n "$(out namespace)" scale deployment/listener-app --replicas=0 || true
-  say "Stopping the AKS cluster and the database (everything is kept; make demo resumes)"
+  say "Stopping the AKS cluster, with the database in it (everything is kept; make demo resumes)"
   az aks stop -g "$rg" -n "$(out aks_name)" || true
-  az postgres flexible-server stop -g "$rg" -n "$(out postgres_name)" || true
 }
 
 cmd_reset() {

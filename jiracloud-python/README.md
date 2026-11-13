@@ -6,7 +6,7 @@ This is one of four demos in this repository; see the [top-level README](../READ
 - **Where it runs:** the listener, poller and agent run in **Azure Kubernetes Service**, which Terraform sets up.
 - **The model:** an OpenAI model in **Azure AI Foundry**, instead of Claude.
 
-**No Azure keys anywhere.** The agent signs in to Foundry, PostgreSQL and Key Vault as a **managed identity** (AKS workload identity). API keys are turned off on the Foundry account. The agent reports to Coolhand Labs through coolhand-python, which captures the Foundry calls. Run every command below from this directory.
+**No Azure keys anywhere.** The agent signs in to Foundry and Key Vault as a **managed identity** (AKS workload identity). API keys are turned off on the Foundry account. The coordination database runs in the cluster, with a generated password kept in Key Vault. The agent reports to Coolhand Labs through coolhand-python, which captures the Foundry calls. Run every command below from this directory.
 
 **What it shows:** use **Start Test Planning** on a story. Within seconds a listener copy in AKS claims it and uses **Begin Generation**. The agent then writes a test plan with the Foundry model, checks it, attaches it as version 1 and uses **Submit for Review**. Then you either:
 
@@ -27,8 +27,8 @@ You need:
 
 - **Tools:** Docker with Compose v2, plus `make`, `git` and the **Azure CLI** (`brew install azure-cli`). The CLI is only for signing in; Terraform, kubectl and the rest run in a tools container.
 - **An Azure subscription** where you have **Contributor** plus **Role Based Access Control Administrator** (or Owner). Terraform creates role assignments, for example letting the agent's identity call Foundry.
-  - The region (`AZURE_LOCATION`, default `centralus`) must offer the model as a Global Standard deployment and let your subscription create a small PostgreSQL server. New subscriptions are often refused in eastus2 and eastus.
-  - The region needs vCPU quota for `AKS_NODE_SIZE` (default `Standard_D4s_v6`): 4 vCPUs, or 8 if you count an upgrade's surge node. Check with `az vm list-usage -l <region>`.
+  - The region (`AZURE_LOCATION`, default `centralus`) must offer the model as a Global Standard deployment.
+  - The region needs vCPU quota for `AKS_NODE_SIZE` (default `Standard_D2as_v6`, 2 vCPUs and 8 GB): 2 vCPUs, or 4 counting an upgrade's surge node. Changing the size rotates the node pool, which briefly needs the old size's quota too. Check with `az vm list-usage -l <region>`.
 - **A Jira Cloud site** where you are a site admin. You'll also be the reviewer.
 - **An Atlassian service account** for the agent (below).
 
@@ -58,12 +58,11 @@ make demo
 1. **Terraform** creates one resource group (`rg-qa-demo-<suffix>`) holding:
    - the AKS cluster, with one node and these add-ons: workload identity, the managed nginx ingress, the Key Vault secrets driver, and Cilium network policy;
    - the Foundry account, with keys off, a project and the model deployment;
-   - PostgreSQL Flexible Server, with Entra sign-in only;
    - Key Vault, the container registry, and the agent's managed identity with its roles;
    - cert-manager, installed in the cluster.
-2. **Secrets:** it writes the service account's token, the Coolhand key and a generated webhook secret to Key Vault. They never go into Terraform state or the image.
+2. **Secrets:** it writes the service account's token, the Coolhand key, a generated webhook secret and a generated database password to Key Vault. They never go into Terraform state or the image.
 3. **Image:** it builds the agent's image in the registry. `shared/` and `generator/` are baked in.
-4. **Deploy:** it deploys two listener copies and mailpit, then waits for the Let's Encrypt certificate on `qa-demo-<suffix>.<region>.cloudapp.azure.com`.
+4. **Deploy:** it deploys the coordination database (Postgres, on a 4 GB volume), two listener copies and mailpit, then waits for the Let's Encrypt certificate on `qa-demo-<suffix>.<region>.cloudapp.azure.com`.
 5. **Jira:** it sets up Jira Cloud:
    - a company-managed project (`JIRA_PROJECT_KEY`, default `QATP`);
    - the workflow, its statuses, the Fail Review screen, the agent's fields and the Reviewers role;
@@ -72,13 +71,26 @@ make demo
 
 It prints the board URL; `make open` opens it. What it created in Jira is recorded in `.state/jira.json`, and the Terraform state is in `.state/terraform/`.
 
-**Later runs** start the cluster and database if `make down` stopped them, apply any Terraform changes, and turn the webhook back on.
+**Later runs** start the cluster if `make down` stopped it, apply any Terraform changes, and turn the webhook back on.
 
 **Cost while running:**
 
-- **Fixed:** about $140/month for the D4s_v6 node and $13 for PostgreSQL, plus a few dollars for the registry, public IP and Key Vault.
+Approximate centralus list prices, per month of running all the time (Azure bills by the hour):
+
+| Component | Per month |
+| --- | --- |
+| AKS node: one `Standard_D2as_v6` ($0.103 an hour) | ~$75 |
+| Load balancer (the cluster's Standard LB) | ~$18 |
+| Node OS disk: 64 GB Premium SSD (AKS's default is 128 GB) | ~$10 |
+| Two public IPs: the cluster's outbound IP and the ingress | ~$7 |
+| Container registry (Basic) | ~$5 |
+| The database's 4 GB Standard SSD volume (Postgres runs on the node) | ~$0.30 |
+| AKS control plane (Free tier), Key Vault, the idle Foundry account | ~$0 |
+| **Total** | **~$117** |
+
+- **Fixed:** the table above.
 - **Per use:** model tokens, a few cents per plan with gpt-5.
-- **When stopped:** `make down` stops the node and the database. Storage and the registry keep costing a little.
+- **When stopped:** `make down` stops the node, and the database with it. The load balancer, IPs, the database's volume and the registry keep costing roughly $30 a month. Nothing restarts by itself.
 
 ## Commands
 
@@ -89,7 +101,7 @@ It prints the board URL; `make open` opens it. What it created in Jira is record
 | `make deploy` | Rebuild the agent's image and roll it out. Needed after changing `app/`, `../shared/` or `../generator/`, because they're baked into the image. |
 | `make open` | Open the Jira board in your browser |
 | `make mail` | Show the ops and TechOps emails at <http://localhost:8325>, forwarded from mailpit in the cluster |
-| `make down` | Pause: turn the Jira webhook off and stop the cluster and the database. Everything is kept; `make demo` resumes. |
+| `make down` | Pause: turn the Jira webhook off and stop the cluster, with the database in it. Everything is kept, the database's data included; `make demo` resumes. |
 | `make reset` | Delete what the demo created in Jira Cloud and Azure (the whole resource group), then local state |
 | `make agent-logs` | Follow the listener copies and agent runs: claims, skipped duplicates, model calls, posted plans |
 | `make logs` | Follow every listener copy's logs |
@@ -122,7 +134,7 @@ The smoke tests use the model the cluster runs. For free runs, set `LLM_MODE=stu
 | Who | Signs in to | How |
 | --- | --- | --- |
 | The agent's pods | Foundry (OpenAI) | Managed identity `qa-agent` (workload identity), role *Cognitive Services OpenAI User*. API keys are disabled on the account. |
-| The agent's pods | PostgreSQL | The same identity, as the server's Entra administrator; the token is the password. Password sign-in is off. |
+| The agent's pods | The coordination database | A generated password from Key Vault (mounted as a file). The database runs in the cluster and isn't reachable from outside it. |
 | The agent's pods | Key Vault | The same identity, role *Key Vault Secrets User*. The secrets are mounted as files. |
 | The agent's pods | Jira Cloud | The service account's scoped token, through `api.atlassian.com` |
 | You (`make` targets) | Azure | Your Azure CLI login (`make login`) |
@@ -133,14 +145,14 @@ The smoke tests use the model the cluster runs. For free runs, set `LLM_MODE=stu
 
 | What | Where |
 | --- | --- |
-| Azure: cluster, Foundry, PostgreSQL, Key Vault, registry, identity, roles, cert-manager | [`infra/terraform/`](infra/terraform/) |
-| Kubernetes: the listener deployment, ingress and TLS, Key Vault mount, mailpit | [`deploy/k8s/`](deploy/k8s/) |
+| Azure: cluster, Foundry, Key Vault, registry, identity, roles, cert-manager | [`infra/terraform/`](infra/terraform/) |
+| Kubernetes: the coordination database, the listener deployment, ingress and TLS, Key Vault mount, mailpit | [`deploy/k8s/`](deploy/k8s/) |
 | What `make` runs in the tools container | [`scripts/cloud.sh`](scripts/cloud.sh), [`tools/Dockerfile`](tools/Dockerfile) |
 | The Jira Cloud setup: project, statuses, workflow, screens, fields, roles, webhook, seed stories | [`jira/cloud.json`](jira/cloud.json), [`jira/bootstrap/bootstrap.py`](jira/bootstrap/bootstrap.py) |
 | Pause and delete (`make down`, `make reset`) | [`jira/bootstrap/pause.py`](jira/bootstrap/pause.py), [`jira/bootstrap/destroy.py`](jira/bootstrap/destroy.py) |
 | Every Jira read and write | [`app/jira_client/cloud.py`](app/jira_client/cloud.py) |
 | The Foundry call: Responses API, strict JSON schema, managed-identity token | [`app/agent/llm.py`](app/agent/llm.py) |
-| Claims, runs, failed attempts, plan versions; Entra sign-in to PostgreSQL | [`app/coord.py`](app/coord.py), [`../shared/db/migrations/`](../shared/db/migrations/) |
+| Claims, runs, failed attempts, plan versions | [`app/coord.py`](app/coord.py), [`../shared/db/migrations/`](../shared/db/migrations/) |
 | Prompts, schemas, request label (shared with the other demos) | [`../shared/agent/`](../shared/agent/) |
 | Generator material: templates, compliance rules, examples, memory (shared) | [`../generator/`](../generator/) |
 | Smoke tests, drills, metrics | [`tests/smoke/`](tests/smoke/), [`drills/run.py`](drills/run.py), [`scripts/metrics.py`](scripts/metrics.py) |

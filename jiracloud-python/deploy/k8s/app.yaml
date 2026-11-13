@@ -4,9 +4,9 @@ metadata:
   name: qa-demo-config
   namespace: ${NAMESPACE}
 data:
-  # Entra sign-in: app/coord.py adds a token for the agent's identity as the password.
-  COORD_DB_URL: "host=${POSTGRES_FQDN} port=5432 dbname=coord user=${AGENT_DB_USER} sslmode=require"
-  COORD_DB_AUTH: entra
+  # The in-cluster database (postgres.yaml); app/coord.py reads the password from the Key Vault mount.
+  COORD_DB_URL: "host=coord-db port=5432 dbname=coord user=coord sslmode=disable"
+  COORD_DB_PASSWORD_FILE: /run/secrets/qa/coord_db_password
   JIRA_API_URL: ${JIRA_API_URL}
   JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY}
   FOUNDRY_ENDPOINT: ${FOUNDRY_ENDPOINT}
@@ -67,9 +67,12 @@ spec:
             tcpSocket:
               port: 8000
             periodSeconds: 5
+          # Small CPU requests: AKS's own pods reserve about 1.7 of the 2-vCPU node's 1.9
+          # allocatable. A request is a reservation, not a cap; the copies idle near zero and
+          # can burst into the node's unused CPU while a run waits on the model.
           resources:
             requests:
-              cpu: 100m
+              cpu: 25m
               memory: 256Mi
             limits:
               memory: 512Mi
