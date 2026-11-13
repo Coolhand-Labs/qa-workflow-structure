@@ -57,8 +57,8 @@ def main():
     for status in state.get("created_statuses", []):
         attempt(f"status {status}", lambda s=status: admin.delete(f"/rest/api/3/statuses?id={s}"))
     for field in state.get("created_fields", []):
-        # Deleting a custom field moves it to the trash (an asynchronous task); it's purged after 60 days.
-        attempt(f"field {field}", lambda f=field: admin.delete(f"/rest/api/3/field/{f}"))
+        # Jira answers 303 See Other: it accepted the delete and finishes it as a background task.
+        attempt(f"field {field}", lambda f=field: admin.delete(f"/rest/api/3/field/{f}", ok=(200, 204, 303)))
     save_state({})
 
 
