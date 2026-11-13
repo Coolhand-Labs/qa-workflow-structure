@@ -193,7 +193,7 @@ cmd_reset() {
   python3 jira/bootstrap/destroy.py || echo "(Jira cleanup incomplete; see above)"
   if have_outputs; then
     # The cluster goes with everything else, cert-manager with it; Helm needn't reach a stopped cluster.
-    $TF state rm helm_release.cert_manager >/dev/null 2>&1 || true
+    $TF state rm -backup="$STATE_DIR/terraform/state-rm.backup" helm_release.cert_manager >/dev/null 2>&1 || true
     say "Destroying the Azure resources (about 10 minutes)"
     $TF destroy -input=false -auto-approve
   fi
