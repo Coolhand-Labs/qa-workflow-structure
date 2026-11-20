@@ -1,0 +1,17 @@
+{
+  "_comment": "What linear/bootstrap.py sets up in your Linear workspace. Order is workflow order.",
+  "states": [
+    {"name": "Backlog", "type": "backlog", "color": "#95a2b3"},
+    {"name": "Ready for Test Planning", "type": "unstarted", "color": "#e2e2e2"},
+    {"name": "Generating", "type": "started", "color": "#f2c94c"},
+    {"name": "In Review", "type": "started", "color": "#5e6ad2"},
+    {"name": "Revising", "type": "started", "color": "#f2994a"},
+    {"name": "Ready for Development", "type": "completed", "color": "#4cb782"}
+  ],
+  "seed_stories": [
+    ["sample-story.md", "demo-sample"],
+    ["formulary-prescribing.md", "demo-seed-formulary"],
+    ["on-demand-consult.md", "demo-seed-on-demand"]
+  ],
+  "webhook_label": "QA test planning demo (linear-python)"
+}

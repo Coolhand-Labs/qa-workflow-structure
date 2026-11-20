@@ -1,0 +1,107 @@
+# QA test planning demo, Linear + Python. Start everything with `make demo` from this directory.
+# The ticketing system is your Linear workspace (hosted); everything else runs here.
+# Shared material (../shared, ../generator, ../stories) is mounted read-only, so editing it
+# changes this demo and the others alike.
+name: qa-demo-lin
+
+services:
+  # Coordination database: claims, runs, failed attempts, plan versions.
+  coord-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: coord
+      POSTGRES_PASSWORD: ${COORD_DB_PASSWORD:-coord-db-demo}
+      POSTGRES_DB: coord
+    volumes:
+      - coord-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coord -d coord"]
+      interval: 5s
+      retries: 20
+
+  # Two copies of the listener and poller, to show they never double-run work.
+  listener-app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    deploy:
+      replicas: 2   # deploy/load-balancer/nginx.conf lists each copy by name; keep the two in step
+    depends_on:
+      coord-db:
+        condition: service_healthy
+    environment:
+      COORD_DB_URL: postgresql://coord:${COORD_DB_PASSWORD:-coord-db-demo}@coord-db:5432/coord
+      STATE_DIR: /state
+      LINEAR_TEAM_KEY: ${LINEAR_TEAM_KEY:-QATP}
+      LINEAR_AGENT_CLIENT_ID: ${LINEAR_AGENT_CLIENT_ID:-}
+      LINEAR_AGENT_CLIENT_SECRET: ${LINEAR_AGENT_CLIENT_SECRET:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      COOLHAND_API_KEY: ${COOLHAND_API_KEY:-}
+      LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
+      AGENT_MODEL: ${AGENT_MODEL:-claude-sonnet-5-5}
+      AGENT_EFFORT: ${AGENT_EFFORT:-high}
+      CLAIM_EXPIRY_SECONDS: ${CLAIM_EXPIRY_SECONDS:-300}  # 5 minutes
+      TIME_BUDGET_SECONDS: ${TIME_BUDGET_SECONDS:-240}    # must stay under the claim expiry
+      MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
+      FAILED_ATTEMPT_LIMIT: ${FAILED_ATTEMPT_LIMIT:-3}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
+      STATE_AGE_SECONDS: ${STATE_AGE_SECONDS:-300}
+      OPS_EMAIL: ${OPS_EMAIL:-ops@example.com}
+      TECHOPS_EMAIL: ${TECHOPS_EMAIL:-techops@example.com}
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+    volumes:
+      - ./.state:/state:ro
+      - ../shared:/srv/shared:ro         # prompts, schemas, migrations: shared with the other demos
+      - ../generator:/srv/generator:ro   # mounted, so a merged change takes effect without a rebuild
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  # Load balancer in front of the two copies; the tunnel and local tests reach it on port 8000.
+  listener:
+    image: nginx:1.27.5-alpine  # 1.27.3 or later, for upstream "resolve"
+    depends_on:
+      listener-app:
+        condition: service_healthy
+    ports:
+      - "${LISTENER_PORT:-8490}:8000"
+    volumes:
+      - ./deploy/load-balancer/nginx.conf:/etc/nginx/nginx.conf:ro
+
+  # Public HTTPS address for Linear's webhook: a free quick tunnel, no account needed. Its address
+  # changes each time it starts; `make demo` points the webhook at the new one.
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.3
+    depends_on:
+      - listener
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://listener:8000"]
+
+  # Catches the ops and TechOps emails; read them at http://localhost:8425.
+  mail:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "${MAIL_UI_PORT:-8425}:8025"
+
+  # Python tooling: sets up and tears down the demo's Linear team, creates stories. `make demo` runs it.
+  tools:
+    image: python:3.12-slim
+    profiles: ["tools"]
+    working_dir: /repo
+    environment:
+      LINEAR_ADMIN_API_KEY: ${LINEAR_ADMIN_API_KEY:-}
+      LINEAR_AGENT_CLIENT_ID: ${LINEAR_AGENT_CLIENT_ID:-}
+      LINEAR_AGENT_CLIENT_SECRET: ${LINEAR_AGENT_CLIENT_SECRET:-}
+      LINEAR_TEAM_KEY: ${LINEAR_TEAM_KEY:-QATP}
+      LINEAR_TEAM_NAME: ${LINEAR_TEAM_NAME:-QA Test Planning}
+      TUNNEL_METRICS_URL: http://tunnel:2000/quicktunnel
+      STATE_DIR: /repo/.state
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./linear:/repo/linear:ro
+      - ../stories:/repo/stories:ro
+      - ./.state:/repo/.state
+
+volumes:
+  coord-db-data:
