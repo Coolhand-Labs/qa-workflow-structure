@@ -76,8 +76,10 @@ test:
 	@./scripts/build-context.sh >/dev/null
 	$(COMPOSE) --profile test build agent
 	$(COMPOSE) --profile test up -d --wait coord-db
+	@# The local database is only for these tests (the demo's own runs in AKS), so it goes afterwards, pass or fail.
 	$(COMPOSE) --profile test run --rm --no-deps -T --user root -v ./tests:/srv/tests -v ../stories:/srv/stories:ro -v ./jira:/srv/jira:ro \
-		--entrypoint sh agent -c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"
+		--entrypoint sh agent -c "pip install -q --root-user-action=ignore -r app/requirements-dev.txt && python -m pytest -q -p no:cacheprovider tests/unit tests/integration"; \
+	status=$$?; $(COMPOSE) --profile test rm -fsv coord-db >/dev/null 2>&1; exit $$status
 
 ## smoke-jira: check the Jira Cloud setup: logins, project, workflow, roles, webhook
 smoke-jira: tools
