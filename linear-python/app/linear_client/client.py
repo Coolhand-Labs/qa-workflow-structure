@@ -4,6 +4,13 @@ The agent is a Linear OAuth app acting as itself (actor=app): it gets a
 token with the client-credentials grant, so its comments, uploads and state
 changes show under the app's name. Standard library HTTP only.
 
+Linear won't make an app an issue's assignee ("App user not valid"). With
+the app:assignable scope it can be the issue's delegate instead, Linear's
+way of showing an agent working on an issue while the assignee stays a
+person. So the agent "assigns itself" by becoming the delegate, and a
+ticket's assignee, as the rest of the system sees it, is the person
+assigned or else the delegate.
+
 Linear has no transitions and no custom fields, so:
   - the workflow's verbs (Begin Generation, Submit for Review, ...) are a
     table of allowed from-states and a target state (TRANSITIONS);
@@ -24,6 +31,7 @@ from app.linear_client import Comment, StatusChange, Ticket
 
 API_URL = "https://api.linear.app/graphql"
 TOKEN_URL = "https://api.linear.app/oauth/token"
+SCOPE = "read,write,app:assignable"   # app:assignable: the app can be an issue's delegate
 MIRROR_TITLE = "Test planning agent"
 MIRROR_URL = "https://linear-python.example.com/agent/{issue_id}"
 
@@ -53,6 +61,11 @@ def parse_time(value: str) -> datetime:
 
 def _value(v):
     return v.astimezone(timezone.utc).isoformat() if isinstance(v, datetime) else v
+
+
+def _assignee(issue: dict) -> str | None:
+    """The person assigned, or else the delegate (the agent, while it works on the ticket)."""
+    return (issue.get("assignee") or issue.get("delegate") or {}).get("id")
 
 
 def mirror_subtitle(meta: dict) -> str:
@@ -86,7 +99,7 @@ class LinearClient:
 
     def _fetch_token(self) -> None:
         body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.client_id,
-                                       "client_secret": self.client_secret, "scope": "read,write"}).encode()
+                                       "client_secret": self.client_secret, "scope": SCOPE}).encode()
         req = urllib.request.Request(self.token_url, data=body, method="POST",
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
@@ -174,40 +187,42 @@ class LinearClient:
 
     def get_ticket(self, ref: str) -> Ticket:
         issue = self.query("""query($id: String!) { issue(id: $id) {
-            id identifier title description state { name } labels { nodes { name } } assignee { id } } }""",
+            id identifier title description state { name } labels { nodes { name } } assignee { id } delegate { id } } }""",
                            {"id": ref})["issue"]
         return Ticket(id=issue["id"], key=issue["identifier"], summary=issue["title"] or "",
                       description=issue.get("description") or "", status=issue["state"]["name"],
                       labels=[label["name"] for label in issue["labels"]["nodes"]],
-                      assignee=(issue.get("assignee") or {}).get("id"))
+                      assignee=_assignee(issue))
 
     def status_history(self, ref: str) -> list[StatusChange]:
         """Every state change, oldest first, starting with the ticket's creation.
 
-        Read from Linear's issue history rather than tracked by the agent, so
-        it stays correct when someone moves a ticket by hand.
+        Read from Linear rather than tracked by the agent, so it stays correct
+        when someone moves a ticket by hand. It comes from the issue's
+        stateHistory (one span per state, to the millisecond), not its
+        history feed: the feed merges changes one person makes close
+        together and leaves out the creator's changes in the first minutes
+        after creating an issue (seen Nov 24, 2026; see "Linear + Python
+        demo" in the plan), which would hide a Start Test Planning or a
+        Fail Review.
         """
-        created, current, entries, after = None, None, [], None
+        spans, after = [], None
         while True:
             issue = self.query("""query($id: String!, $after: String) { issue(id: $id) {
-                createdAt state { name }
-                history(first: 100, after: $after) {
-                  nodes { createdAt fromState { name } toState { name } }
+                stateHistory(first: 100, after: $after) {
+                  nodes { startedAt state { name } }
                   pageInfo { hasNextPage endCursor } } } }""", {"id": ref, "after": after})["issue"]
-            created, current = issue["createdAt"], issue["state"]["name"]
-            for h in issue["history"]["nodes"]:
-                if h.get("toState"):
-                    entries.append(StatusChange(parse_time(h["createdAt"]), (h.get("fromState") or {}).get("name"),
-                                                h["toState"]["name"]))
-            page = issue["history"]["pageInfo"]
+            spans += [(parse_time(s["startedAt"]), s["state"]["name"]) for s in issue["stateHistory"]["nodes"]]
+            page = issue["stateHistory"]["pageInfo"]
             if not page["hasNextPage"]:
                 break
             after = page["endCursor"]
-        entries.sort(key=lambda c: c.at)
-        # An issue created in a state has a history entry with no fromState; that one is the creation.
-        changes = [c for c in entries if c.from_status is not None]
-        first = changes[0].from_status if changes else current
-        return [StatusChange(parse_time(created), None, first)] + changes
+        spans.sort(key=lambda s: s[0])
+        changes, previous = [], None
+        for at, name in spans:
+            changes.append(StatusChange(at, previous, name))
+            previous = name
+        return changes
 
     def status_entered_at(self, ref: str) -> datetime:
         """When the ticket entered its current state (the start of its status window)."""
@@ -255,10 +270,10 @@ class LinearClient:
         """The team's issues in any of the given states, least recently updated first."""
         found = self.query("""query($key: String!, $states: [String!], $first: Int) {
             issues(first: $first, orderBy: updatedAt, filter: {team: {key: {eq: $key}}, state: {name: {in: $states}}}) {
-              nodes { id identifier title state { name } assignee { id } } } }""",
+              nodes { id identifier title state { name } assignee { id } delegate { id } } } }""",
                            {"key": self.team_key, "states": list(states), "first": limit})["issues"]["nodes"]
         return [Ticket(id=i["id"], key=i["identifier"], summary=i["title"] or "", description="",
-                       status=i["state"]["name"], assignee=(i.get("assignee") or {}).get("id")) for i in found]
+                       status=i["state"]["name"], assignee=_assignee(i)) for i in found]
 
     # -- Writes ------------------------------------------------------------
 
@@ -317,9 +332,15 @@ class LinearClient:
         return next((dict(a.get("metadata") or {}) for a in found if a["url"] == url), {})
 
     def assign(self, ref: str, user_id: str | None) -> None:
-        """Assign the ticket to a user, or unassign it with None."""
+        """Assign the ticket to a person, or to the agent (as the delegate); None clears both."""
+        if user_id is None:
+            change = {"assigneeId": None, "delegateId": None}
+        elif user_id == self.username():
+            change = {"delegateId": user_id}
+        else:
+            change = {"assigneeId": user_id}
         self.query("mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
-                   {"id": ref, "input": {"assigneeId": user_id}})
+                   {"id": ref, "input": change})
 
     def transition(self, ref: str, verb: str) -> None:
         """Use one of the workflow's verbs: a change of state, only from the states it allows."""

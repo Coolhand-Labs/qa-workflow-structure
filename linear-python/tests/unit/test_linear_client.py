@@ -24,15 +24,14 @@ class FakeLinear:
         self.requests = []          # (operation, variables, authorization)
         self.state = "Generating"
         self.assignee = None
+        self.delegate = None
         self.attachments = []       # {"id", "url", "title", "subtitle", "metadata"}
         self.uploads = {}           # asset url -> bytes
+        # Linear's issue stateHistory: one span per state, here split over two pages and out of order.
         self.history_pages = [
-            [{"createdAt": "2026-11-20T10:05:00.000Z", "fromState": {"name": "Ready for Test Planning"},
-              "toState": {"name": "Generating"}}],
-            [{"createdAt": "2026-11-20T10:00:00.000Z", "fromState": None, "toState": {"name": "Backlog"}},
-             {"createdAt": "2026-11-20T10:01:00.000Z", "fromState": {"name": "Backlog"},
-              "toState": {"name": "Ready for Test Planning"}},
-             {"createdAt": "2026-11-20T10:02:00.000Z", "fromState": None, "toState": None}],   # not a state change
+            [{"startedAt": "2026-11-20T10:05:00.000Z", "state": {"name": "Generating"}}],
+            [{"startedAt": "2026-11-20T10:00:00.000Z", "state": {"name": "Backlog"}},
+             {"startedAt": "2026-11-20T10:01:00.000Z", "state": {"name": "Ready for Test Planning"}}],
         ]
 
     def answer(self, query, variables):
@@ -41,10 +40,9 @@ class FakeLinear:
             return {"viewer": {"id": "app-user"}}
         if op == "teams":
             return {"teams": {"nodes": [{"id": "team-1", "key": "QATP", "states": {"nodes": STATES}}]}}
-        if op == "issue" and "history" in query:
+        if op == "issue" and "stateHistory" in query:
             page = 0 if variables.get("after") is None else 1
-            return {"issue": {"createdAt": "2026-11-20T10:00:00.000Z", "state": {"name": self.state},
-                              "history": {"nodes": self.history_pages[page],
+            return {"issue": {"stateHistory": {"nodes": self.history_pages[page],
                                           "pageInfo": {"hasNextPage": page == 0, "endCursor": "c1"}}}}
         if op == "issue" and "comments" in query:
             return {"issue": {"comments": {"nodes": [
@@ -59,7 +57,8 @@ class FakeLinear:
         if op == "issue":
             return {"issue": {"id": "issue-1", "identifier": "QATP-1", "title": "A story", "description": "d",
                               "state": {"name": self.state}, "labels": {"nodes": [{"name": "demo-sample"}]},
-                              "assignee": {"id": self.assignee} if self.assignee else None}}
+                              "assignee": {"id": self.assignee} if self.assignee else None,
+                              "delegate": {"id": self.delegate} if self.delegate else None}}
         if op == "issues":
             return {"issues": {"nodes": [{"id": "issue-1", "identifier": "QATP-1", "title": "A story",
                                           "state": {"name": self.state}, "assignee": None}]}}
@@ -68,7 +67,11 @@ class FakeLinear:
             if "stateId" in data:
                 self.state = next(s["name"] for s in STATES if s["id"] == data["stateId"])
             if "assigneeId" in data:
+                if data["assigneeId"] == "app-user":
+                    raise AssertionError("Linear refuses an app as assignee (App user not valid)")
                 self.assignee = data["assigneeId"]
+            if "delegateId" in data:
+                self.delegate = data["delegateId"]
             return {"issueUpdate": {"success": True}}
         if op == "commentCreate":
             return {"commentCreate": {"success": True}}
@@ -186,12 +189,22 @@ def test_a_verb_moves_the_ticket_only_from_its_allowed_states(fake):
     assert fake.state == "In Review"
 
 
-def test_assign_and_unassign(fake):
+def test_the_agent_assigns_itself_as_the_delegate_and_unassigns(fake):
     c = client(fake)
     c.assign("QATP-1", "app-user")
-    assert fake.assignee == "app-user"
+    assert (fake.assignee, fake.delegate) == (None, "app-user")
+    assert c.get_ticket("QATP-1").assignee == "app-user"
     c.assign("QATP-1", None)
-    assert fake.assignee is None
+    assert (fake.assignee, fake.delegate) == (None, None)
+    assert c.get_ticket("QATP-1").assignee is None
+
+
+def test_a_person_is_assigned_as_assignee_and_wins_over_the_delegate(fake):
+    c = client(fake)
+    fake.delegate = "app-user"
+    c.assign("QATP-1", "user-rae")
+    assert (fake.assignee, fake.delegate) == ("user-rae", "app-user")
+    assert c.get_ticket("QATP-1").assignee == "user-rae"
 
 
 def test_search_returns_tickets_in_the_given_states(fake):
@@ -228,3 +241,13 @@ def test_a_plan_is_uploaded_attached_and_read_back_with_the_token(fake):
     assert fake.attachments[0]["title"] == "test-plan-QATP-1-v1.md"
     assert c.attachment_link(attachment_id) == f"{fake.base}/asset/1"
     assert c.attachment(attachment_id) == "# Plan\n"
+
+
+def test_status_history_keeps_every_span_even_quick_repeats(fake):
+    # Linear's history feed merged these (one actor, seconds apart); stateHistory keeps each span.
+    fake.history_pages = [[], [{"startedAt": f"2026-11-24T15:24:{s}.000Z", "state": {"name": n}} for s, n in [
+        ("05", "Backlog"), ("07", "Ready for Test Planning"), ("08", "Generating"), ("12", "In Review"),
+        ("13", "Revising"), ("14", "In Review")]]]
+    history = client(fake).status_history("QATP-1")
+    assert [(h.from_status, h.to_status) for h in history][-3:] == [
+        ("Generating", "In Review"), ("In Review", "Revising"), ("Revising", "In Review")]

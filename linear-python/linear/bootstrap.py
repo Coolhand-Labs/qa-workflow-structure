@@ -10,9 +10,11 @@
      renaming the defaults Linear creates and adding the rest. Canceled and
      Duplicate stay: Linear keeps one of each kind.
   4. Check the agent app can see the team's issues.
-  5. Register the webhook at <tunnel>/linear/webhook for the team's issues,
-     signed with a generated secret (.state/webhook_secret), or point the
-     existing one at the tunnel's current address and turn it on.
+  5. Wait until the tunnel's address answers, then register the webhook at
+     <tunnel>/linear/webhook for the team's issues, signed with a generated
+     secret (.state/webhook_secret), or point the existing one at the
+     tunnel's current address and turn it on. After the seed stories, check
+     Linear hasn't switched it off.
   6. Create the seed stories in Backlog (stories/seed/, found again by label).
 
 What it creates is recorded in .state/linear.json after every step, so a
@@ -148,6 +150,32 @@ def tunnel_url(timeout=90) -> str:
     raise LinearError("the tunnel didn't report a public address. Check `make logs`.")
 
 
+def wait_until_reachable(base: str, timeout=90) -> None:
+    """Wait until the tunnel's new public address answers. A quick tunnel's hostname takes a
+    few seconds to resolve; Linear's deliveries to it fail until then, and after
+    `make demo` on Nov 24, 2026 Linear had switched the webhook off (seed stories are
+    created right after it), so nothing is registered until the address works."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base}/health", timeout=5) as resp:
+                if resp.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(2)
+    raise LinearError(f"the tunnel's address {base} doesn't answer yet. Check `make logs`, then run make bootstrap.")
+
+
+def ensure_webhook_still_on(admin: Linear, state: dict) -> None:
+    """Linear can switch a webhook off when deliveries fail; turn it back on and say so."""
+    hook = admin.query("query($id: String!) { webhook(id: $id) { enabled } }", {"id": state["webhook_id"]})["webhook"]
+    if not hook["enabled"]:
+        admin.query("""mutation($id: String!, $input: WebhookUpdateInput!) {
+            webhookUpdate(id: $id, input: $input) { success } }""", {"id": state["webhook_id"], "input": {"enabled": True}})
+        log("Linear had switched the webhook off (failed deliveries?); turned it back on.")
+
+
 def webhook_secret() -> str:
     path = STATE_DIR / "webhook_secret"
     if not path.exists():
@@ -156,7 +184,9 @@ def webhook_secret() -> str:
 
 
 def ensure_webhook(admin: Linear, state: dict, team_id: str) -> None:
-    url = tunnel_url() + "/linear/webhook"
+    base = tunnel_url()
+    wait_until_reachable(base)
+    url = base + "/linear/webhook"
     secret = webhook_secret()
     hook_id = state.get("webhook_id")
     if hook_id:
@@ -229,6 +259,8 @@ def main():
     check_agent_access(agent)
     ensure_webhook(admin, state, team_id)
     stories = ensure_seed_stories(admin, team_id, states)
+    time.sleep(3)    # the seed stories' deliveries
+    ensure_webhook_still_on(admin, state)
     state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save_state(state)
 

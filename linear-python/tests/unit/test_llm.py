@@ -82,3 +82,11 @@ def test_unusable_answers_raise(stop_reason):
     model, _ = claude(message(stop_reason=stop_reason))
     with pytest.raises(llm.LLMError):
         model.complete(REQUEST)
+
+
+@pytest.mark.parametrize("marker", ["[drill:policy]", "\\[drill:policy\\]"])
+def test_stub_drill_markers_work_as_linear_stores_them(marker):
+    # Linear escapes square brackets in Markdown descriptions.
+    request = llm.Request(purpose="generate", system="s", reference="r", task=f"A story.\n\n{marker}", schema={})
+    assert llm.StubLLM().complete(request)["policy_conflicts"]
+    assert llm.SLOW_MARKER.search("x \\[drill:slow 30s\\]").group(1) == "30"

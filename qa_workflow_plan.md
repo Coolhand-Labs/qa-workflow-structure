@@ -1,8 +1,8 @@
 # QA Test Plan Generation — Jira Workflow Plan
 
-Oct 13, 2026 · @Keith Weinberg · Updated Nov 12, 2026
+Oct 13, 2026 · @Keith Weinberg · Updated Nov 24, 2026
 
-QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top. The same system also runs on Azure DevOps with a Java agent, and on Jira with a C# agent (see Demos).
+QA user stories in Jira drive automated test plan creation, with a human review checkpoint and a continuous-improvement layer on top. The same system also runs on Azure DevOps with a Java agent, on Jira with a C# agent, on Jira Cloud in Azure, and on Linear (see Demos).
 
 ## Overview
 
@@ -14,7 +14,7 @@ The system has three layers that work together:
 
 ## Demos
 
-Decided Nov 10, 2026: the repository is a master directory holding demos of the same system. A third, `jira-csharp/`, was added Nov 12, 2026, and a fourth, `jiracloud-python/`, on Nov 13, 2026.
+Decided Nov 10, 2026: the repository is a master directory holding demos of the same system. A third, `jira-csharp/`, was added Nov 12, 2026, a fourth, `jiracloud-python/`, on Nov 13, 2026, and a fifth, `linear-python/`, on Nov 24, 2026.
 
 | Demo | Ticketing system | Listener, poller and agent | Ports |
 | --- | --- | --- | --- |
@@ -22,10 +22,11 @@ Decided Nov 10, 2026: the repository is a master directory holding demos of the 
 | `azuredevops-java/` | Azure DevOps Services, in the cloud | Java 25 (Corretto), Coolhand's coolhand-java SDK | 8190, 8125 |
 | `jira-csharp/` | Jira Data Center, local in Docker (its own instance) | C# (.NET 10), Coolhand's coolhand-csharp SDK | 8280, 8290, 8225 |
 | `jiracloud-python/` | Jira Cloud (the user's site) | Python in Azure Kubernetes Service, an OpenAI model in Azure AI Foundry | 8325 (mail, port-forwarded) |
+| `linear-python/` | Linear (the user's workspace) | Python, local in Docker | 8490, 8425 |
 
-Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below. The C# demo is the Jira demo with its runtime in C#; see "Jira + C# demo". The Jira Cloud demo runs the Python agent in Azure against Jira Cloud and a Foundry model; see "Jira Cloud + AKS + Foundry demo".
+Most of this plan describes the Jira demo, which was built first. The Azure DevOps demo has the same workflow, guarantees and drills; how it maps onto Azure DevOps is in "Azure DevOps + Java demo" below. The C# demo is the Jira demo with its runtime in C#; see "Jira + C# demo". The Jira Cloud demo runs the Python agent in Azure against Jira Cloud and a Foundry model; see "Jira Cloud + AKS + Foundry demo". The Linear demo runs the Python agent locally against Linear; see "Linear + Python demo".
 
-- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`, `qa-demo-cs`, `qa-demo-jc`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so they can all run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
+- **Each demo runs on its own.** Each has its own Makefile, compose project (`qa-demo`, `qa-demo-ado`, `qa-demo-cs`, `qa-demo-jc`, `qa-demo-lin`), `.env` and `.state/`, and its commands are run from its directory. Their ports and container names differ, so they can all run at once. Some files are duplicated between the demos, such as the drills and the story reader; that is accepted to keep them independent.
 - **Shared material is read live by every demo.** These live once at the top level and are mounted read-only into each demo's containers, so an edit changes them all:
   - `shared/agent/`: system prompts, output schemas, the request label, the Coolhand workload, the critic severities.
   - `shared/db/migrations/`: the coordination schema.
@@ -475,6 +476,14 @@ jiracloud-python/          the Jira Cloud + AKS + Foundry demo
   app/                     jira-python's app, with jira_client/cloud.py and the Foundry client in agent/llm.py
   tests/                   unit, integration, parity, smoke (kit.py: Jira Cloud, kubectl, queries in a pod)
   drills/, scripts/        failure drills against the cluster; metrics.py; cloud.sh (what make runs)
+
+linear-python/             the Linear + Python demo
+  Makefile, docker-compose.yml, .env.example, README.md
+  linear/                  linear.json and Linear setup, pause, destroy, stories, tunnel (Python, your API key)
+  app/                     jira-python's app, with linear_client/ in place of jira_client/
+  deploy/load-balancer/    nginx config for the listener copies
+  tests/                   unit, integration, parity, smoke (kit.py: Linear as each user, docker, psql)
+  drills/, scripts/        failure drills; metrics.py
 ```
 
 **The README must cover:**
@@ -718,6 +727,77 @@ The system ran against a pay-as-you-go subscription (centralus) and the coolhand
   - Run p95 was 156 seconds.
 - **Pause and resume:** `make down` paused the webhook and stopped the cluster and the database. `make demo` started them, found nothing to change in Terraform, redeployed and turned the webhook back on, and `smoke-stack` passed again.
 
+## Linear + Python demo
+
+Added Nov 24, 2026 (stage 13). `linear-python/` runs jira-python's listener, poller and agent locally in Docker against the user's own Linear workspace. It has the same workflow, guarantees and drills. The make targets follow the Azure DevOps demo's, since both use a hosted ticketing system: `make demo` creates or resumes, `make down` pauses the webhook and stops the containers, and `make reset` deletes the demo's team.
+
+### Hosting and webhooks
+
+- **Linear is hosted;** everything else runs locally: two listener copies behind nginx, the coordination database and mailpit, as in jira-python.
+- **A cloudflared quick tunnel** gives the listener a public HTTPS address with no account, as in the Azure DevOps demo. Its address changes on every start, so `make demo` (and `make bootstrap`) points the webhook at the current one. Bootstrap waits until the new address answers before registering the webhook. Right after the first `make demo` (Nov 24, 2026), Linear had switched the webhook off: the seed stories are created straight after it, and their deliveries probably failed while the new hostname didn't resolve yet. Bootstrap now also checks the webhook is still on at the end, and turns it back on if not.
+- **The webhook** covers the team's Issue events only. Linear signs each delivery with `Linear-Signature`, a hex HMAC-SHA256 of the body using the webhook's secret. The listener also rejects a delivery whose `webhookTimestamp` is more than a minute from its clock, as a replay.
+- **Linear waits only 5 seconds for an answer,** so the listener answers 200 at once and handles the delivery in the background. Handling is idempotent (the claim), and the poller covers a delivery whose handling fails.
+
+### Mapping the workflow
+
+- **States:** setup gives the team exactly the workflow's states, from `linear/linear.json`. It renames Linear's defaults (Todo, In Progress, Done) and adds the rest. Linear won't delete its reserved Canceled and Duplicate states, so they stay; the demo never uses them.
+- **Verbs are state moves.** Linear has no transitions and doesn't limit who moves an issue where. Each verb is a move allowed from listed states (`TRANSITIONS` in `app/linear_client/client.py`), and the agent's code refuses a verb from any other state. Pass Review and Fail Review are the reviewer's by convention, not enforced. That is acceptable for a demo, because the listener reads the issue's actual state each time and does what that state calls for.
+- **No custom fields.** The values jira-python mirrors onto custom fields (plan version, unresolved blockers, failed attempts, run IDs and times) go in the metadata of one "Test planning agent" attachment per issue. It is created at a fixed URL, so `attachmentCreate` updates it, and its subtitle summarizes the important ones ("Plan v2 · 1 failed attempt"). As everywhere, these are mirrors; Postgres is the source of truth.
+- **Plans are uploaded files:** `fileUpload` gives a signed upload URL, then `attachmentCreate` attaches the asset to the issue. Downloads need the agent's token.
+- **Fail Review has no comment screen.** The reviewer comments while the issue is in In Review, then moves it to Revising. The feedback window is unchanged (In Review entry to Fail Review, plus 10 seconds of slack), and Fail Review with no comments gets the request-for-feedback comment, as elsewhere.
+- **Fail Review unassigns the issue.** Jira's workflow does this as a post function. Linear has no such rule, so the listener does it, once per review.
+
+### Status history: stateHistory, not the history feed
+
+The agent reads status history to detect Pass Review and Fail Review, to find review windows and to time claims. Linear's issue history feed can't be used for this. Measured on Nov 24, 2026:
+
+- **It merges one actor's changes made close together.** The agent's Begin Generation and Submit for Review four seconds apart became one entry, "Ready for Test Planning → In Review", with the first move's time.
+- **It leaves out the creator's changes in the first minutes after creating an issue.** Three moves the creator made within 70 seconds of creating an issue had no entries, even with other people's changes in between; a move after 200 seconds had one. Moves that end where they started disappear entirely.
+
+In real use, the agent's own moves are usually minutes apart and a reviewer's moves follow minutes of reading, but a story created and moved straight away, or a quick Fail Review, would lose the very change the agent looks for. The issue's `stateHistory` field has one span per state, with start and end to the millisecond, and it kept every move in the same tests. `status_history` reads it. It doesn't say who made each move, which the agent doesn't need. `make metrics` still reads the feed to see who assigned an issue, so "taken by a person" can be undercounted there.
+
+### Identity
+
+- **People:** setup runs as the person running the demo, with a personal API key (full access, all teams), sent as it is in the `Authorization` header (Linear rejects it with a `Bearer` prefix). Creating webhooks and deleting teams needs a workspace admin. The same person is the reviewer in the smoke tests and drills.
+- **The agent is an OAuth app acting as itself** (`actor=app`), with the client-credentials grant enabled on the app. Its tokens last 30 days and are renewed a day early, or at once on a 401. Its comments, uploads and moves show under the app's name.
+- **The agent is the issue's delegate, not its assignee.** Linear refuses an app as assignee ("App user not valid", found by `smoke-linear`). With the `app:assignable` scope, which the client-credentials grant accepts, the app can be the issue's *delegate*, Linear's way of showing an agent working on an issue. The client sets `delegateId` when the agent assigns itself, and clears both fields when it hands the issue back. A ticket's assignee, as the rest of the system sees it, is the person assigned, or else the delegate. So "a person assigned to a Revising ticket keeps the agent off" works as in Jira. The delegate change arrives in the webhook as `delegateId`, not `assigneeId`, so the agent's own assigning doesn't trigger anything.
+- **Comments the app makes as itself** come back with a `botActor` and may have no `user`; the client credits them to the app user.
+
+### Smoke tests and drills
+
+They run on the host with python3 and the docker CLI, like jira-python's. `tests/smoke/kit.py` holds what they share:
+
+- **Linear:** the app's `LinearClient` as the agent, and as the reviewer through a small subclass that sends the personal key. Verbs are made with the same `TRANSITIONS` table. Status checks poll as the reviewer, so they don't spend the agent app's rate limit.
+- **Database and mail:** psql in the database container, and mailpit on its local port.
+
+What differs from jira-python:
+
+- **smoke-linear** pauses the webhook and stops the listener copies while it walks a story through every verb, so the agent doesn't act on it, and brings both back afterwards. It checks the delegate assignment, the field mirror, an upload read back, and who each comment is credited to. Webhook deliveries are smoke-stack's job.
+- **smoke-stack** also sends a correctly signed delivery five minutes old, which must be rejected as a replay, and checks that the webhook is still on after real deliveries.
+- **Duplicate deliveries** are stamped with a fresh `webhookTimestamp` just before sending, since the listener rejects stale ones.
+- **Drill markers are escaped.** Linear stores descriptions as Markdown and escapes square brackets, so `[drill:slow 30s]` reaches the agent as `\[drill:slow 30s\]`. The stub model and the drills accept both forms. On the first drill run the stub model missed the escaped markers, so late-finish, cutoff and policy-warning failed.
+- **late-finish** removes the slow marker only once the story is in Generating, because the listener reads the story again right after Begin Generation and the run works from that copy.
+- **webhooks-off** turns the Linear webhook off through the API.
+
+### Verified (Nov 24, 2026)
+
+The system ran against a free Linear workspace, with Claude Sonnet 5.5 for the end-to-end runs.
+
+- **Tests:** `make test` passes, 137 tests, including the shared parity cases.
+- **Setup:** `make demo` set up the team, states, webhook and seed stories in about a minute. `smoke-linear` and `smoke-stack` pass. Real deliveries arrived through the tunnel, signed, and were spread across both copies.
+- **`smoke-happy`:** Generating 2.8 seconds after the move, and v1 in review after 92 seconds.
+- **`smoke-revise`:** v2 arrived 75 seconds after Fail Review and answered both review comments. Fail Review with no new comment got a question back.
+- **Drills:** all nine pass in one run.
+  - The duplicate drill gave one run from 11 deliveries, and with one copy stopped the webhook still got through in 2.4 seconds.
+  - webhooks-off: the poller picked the story up 6 seconds after the move.
+  - db-down: the poller recovered the story 9 seconds after the database came back.
+- **Metrics:** every must-pass criterion is met.
+  - 31 of 31 entries got a run.
+  - Webhook pickup p95 was 1.3 seconds.
+  - No duplicate work.
+  - Run p95 was 81 seconds.
+- **Not yet checked:** `make down` then `make demo`, and `make reset`, which deletes the team.
+
 ## Build stages
 
 Build the skeleton first, then hang the automation off it. Each stage must work before the next starts.
@@ -744,6 +824,8 @@ Build the skeleton first, then hang the automation off it. Each stage must work 
 10. **Two demos and the Azure DevOps + Java demo.** Done Nov 10, 2026. The Jira demo moved to `jira-python/` with no change in behaviour; its tests and all nine drills pass from there. Shared material moved to the top level. `azuredevops-java/` was added (see Azure DevOps + Java demo).
 11. **The Jira + C# demo and coolhand-csharp.** Done Nov 12, 2026. `jira-csharp/` was added (see Jira + C# demo), together with coolhand-csharp, Coolhand's C# SDK, ported from coolhand-node and published to Coolhand-Labs/coolhand-csharp.
 12. **The Jira Cloud + AKS + Foundry demo.** In progress since Nov 13, 2026, on the JCLOUD-FOUNDRY branch. `jiracloud-python/` was added (see Jira Cloud + AKS + Foundry demo). `make test` passes (143 tests). Against Azure and the coolhandlabs Jira Cloud site: the smoke tests (including gpt-5 runs), all nine drills and the metrics pass (see Verified). `make down` then `make demo` resumes it. Still to check: `make reset`, which deletes the resource group and the Jira project (not run, because the demo is in use).
+
+13. **The Linear + Python demo.** Done Nov 24, 2026. `linear-python/` was added (see Linear + Python demo). Running it against a real workspace found and fixed three Linear behaviours the first version didn't handle: an app can't be an assignee (the agent is the delegate now); the history feed merges and drops quick changes (status history comes from `stateHistory` now); and descriptions escape square brackets (the drill markers). The smoke tests, all nine drills and the metrics pass (see Verified).
 
 ## Success criteria
 
@@ -796,6 +878,8 @@ This demo shows that Jira can drive test plan generation reliably, so success me
 - **Deleting the process on `make reset`.** Reset deletes the process and the six organization-wide custom fields. If another project in the organization has been moved onto the demo's process, the delete fails and reset keeps them, with a note. Should reset ever remove them more forcefully?
 - **Live generator changes in the cloud.** The Jira Cloud demo bakes `shared/` and `generator/` into its image, so a merged Coolhand PR reaches the cluster only at `make deploy`. Options: mount them from an Azure Files share synced from the repository, or have the image pull the repository at startup. Is a redeploy acceptable for a demo?
 - **Model choice and quality.** Plans from gpt-5 (reasoning effort high) haven't yet been compared with Claude's on the same stories: first-pass review rate, critic rounds, cost and latency. Is gpt-5-mini good enough for the critic calls?
+- **Enforcing who moves a Linear issue.** Linear lets anyone move an issue to any state, so Pass Review and Fail Review are the reviewer's only by convention, and a person can make the agent's moves by hand. The listener copes, since it acts on the actual state. Is that enough, or should the listener undo moves the wrong user makes (it can tell from the webhook's actor)?
+- **Linear's history feed in metrics.** `make metrics` still reads Linear's history feed to see who assigned an issue, and the feed can merge one person's quick changes. A Revising ticket a person took could then be reported as stranded. `stateHistory` doesn't record assignees.
 - **Diagrams.** The embedded diagrams need updating to match this plan: four statuses, the coordination database, two listener copies, and Coolhand as an external service instead of a batch job.
 
 ## Demo content

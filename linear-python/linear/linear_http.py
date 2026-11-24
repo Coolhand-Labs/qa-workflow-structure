@@ -50,7 +50,7 @@ class Linear:
     def agent(cls):
         body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": env("LINEAR_AGENT_CLIENT_ID"),
                                        "client_secret": env("LINEAR_AGENT_CLIENT_SECRET"),
-                                       "scope": "read,write"}).encode()
+                                       "scope": "read,write,app:assignable"}).encode()
         req = urllib.request.Request(TOKEN_URL, data=body, method="POST",
                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
