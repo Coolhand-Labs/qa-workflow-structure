@@ -26,7 +26,7 @@ services:
     build:
       context: app
       args:
-        COOLHAND_JAVA_REF: ${COOLHAND_JAVA_REF:-28987199feccf4dba57997e1e58bfe4c667dee52}
+        COOLHAND_JAVA_REF: ${COOLHAND_JAVA_REF:-bb0c8b7cc2e664dd3ff1d54779d2722e77cb2354}
     image: qa-demo-ado-listener-app
     deploy:
       replicas: 2   # deploy/load-balancer/nginx.conf lists each copy by name; keep the two in step
@@ -109,7 +109,7 @@ services:
       context: app
       target: build
       args:
-        COOLHAND_JAVA_REF: ${COOLHAND_JAVA_REF:-28987199feccf4dba57997e1e58bfe4c667dee52}
+        COOLHAND_JAVA_REF: ${COOLHAND_JAVA_REF:-bb0c8b7cc2e664dd3ff1d54779d2722e77cb2354}
     image: qa-demo-ado-java-build
     profiles: ["tools"]
     working_dir: /build/app

@@ -91,12 +91,12 @@ build() {
 
 manifest_env() {
   export NAMESPACE SERVICE_ACCOUNT AGENT_CLIENT_ID KEY_VAULT_NAME TENANT_ID \
-    JIRA_API_URL JIRA_PROJECT_KEY FOUNDRY_ENDPOINT AGENT_MODEL AGENT_EFFORT LLM_MODE IMAGE DNS_LABEL INGRESS_HOST
+    JIRA_API_URL JIRA_PROJECT_KEY FOUNDRY_ENDPOINT AGENT_MODEL AGENT_EFFORT LLM_MODE COOLHAND_SILENT IMAGE DNS_LABEL INGRESS_HOST
   NAMESPACE=$(out namespace); SERVICE_ACCOUNT=$(out service_account)
   AGENT_CLIENT_ID=$(out agent_client_id); KEY_VAULT_NAME=$(out key_vault_name); TENANT_ID=$(out tenant_id)
   FOUNDRY_ENDPOINT=$(out foundry_endpoint); AGENT_MODEL=$(out model_deployment)
   DNS_LABEL=$(out dns_label); INGRESS_HOST=$(out ingress_host)
-  JIRA_PROJECT_KEY=${JIRA_PROJECT_KEY:-QA}; AGENT_EFFORT=${AGENT_EFFORT:-high}; LLM_MODE=${LLM_MODE:-foundry}
+  JIRA_PROJECT_KEY=${JIRA_PROJECT_KEY:-QA}; AGENT_EFFORT=${AGENT_EFFORT:-high}; LLM_MODE=${LLM_MODE:-foundry}; COOLHAND_SILENT=${COOLHAND_SILENT:-true}
   JIRA_API_URL=https://api.atlassian.com/ex/jira/$(cd jira/bootstrap && python3 -c 'import cloud_http; print(cloud_http.cloud_id())')
   IMAGE=$(cat "$STATE_DIR/image")
 }

@@ -8,7 +8,7 @@ x-coolhand-csharp: &coolhand-csharp
   # Coolhand's C# SDK, as a build context: github.com/Coolhand-Labs/coolhand-csharp at a pinned
   # commit. Bump the commit to take a new SDK, or point COOLHAND_CSHARP_SOURCE at a local checkout
   # (e.g. ../../coolhand-csharp) to try SDK changes before they're pushed.
-  coolhand-csharp: ${COOLHAND_CSHARP_SOURCE:-https://github.com/Coolhand-Labs/coolhand-csharp.git#47f8ef829fe8913a6a9a1d2e76228d29e81d4884}
+  coolhand-csharp: ${COOLHAND_CSHARP_SOURCE:-https://github.com/Coolhand-Labs/coolhand-csharp.git#dd23198266044dfb2c0d3cd84527f125298415f4}
 
 services:
   jira-db:

@@ -71,6 +71,7 @@ services:
       STATE_DIR: /state
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       COOLHAND_API_KEY: ${COOLHAND_API_KEY:-}
+      COOLHAND_SILENT: ${COOLHAND_SILENT:-true}
       LLM_MODE: ${LLM_MODE:-claude}               # "stub" runs without the Claude API (tests, drills)
       AGENT_MODEL: ${AGENT_MODEL:-claude-sonnet-5-5}
       AGENT_EFFORT: ${AGENT_EFFORT:-high}
