@@ -79,6 +79,10 @@ def drill_late_finish():
     key, ticket_id = new_story(marker="[drill:slow 30s]")    # the claim expires after 15s
     check(reviewer.do(key, "Start Test Planning"), f"Start Test Planning on {key}")
     wait(lambda: runs(ticket_id), "the slow run claimed the ticket")
+    # The claim comes before the run reads the story, and the stub looks for the marker only at
+    # its model call. Removing the marker at once can beat that read (Jira Cloud's API is slow
+    # enough), and the run is then fast. A few seconds lets it reach the call, well inside the claim.
+    time.sleep(5)
     remove_marker(key)                                       # so the run that takes over is fast
     check(wait(lambda: status(key) == "In Review", "a new run took over and posted", timeout=90), f"{key} reached In Review")
     check(wait(lambda: "late_finish" in [r[0] for r in runs(ticket_id)], "the slow run finished late", timeout=60),
